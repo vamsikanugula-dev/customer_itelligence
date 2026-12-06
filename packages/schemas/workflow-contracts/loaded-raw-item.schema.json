@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "rawItemId": { "type": "string", "minLength": 1 },
+    "tenantId": { "type": "string", "minLength": 1 },
+    "sourceType": { "type": "string", "minLength": 1 },
+    "contentHash": { "type": "string", "minLength": 1 },
+    "payloadRef": { "type": "string", "minLength": 1 }
+  },
+  "required": [
+    "rawItemId",
+    "tenantId",
+    "sourceType",
+    "contentHash",
+    "payloadRef"
+  ],
+  "additionalProperties": false
+}

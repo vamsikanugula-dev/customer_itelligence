@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dead Letter Input",
+  "type": "object",
+  "properties": {
+    "tenantId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "rawItemId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "workflowId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workflowRunId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "failureStage": {
+      "type": "string",
+      "enum": [
+        "loadRawItem",
+        "understandRawItem",
+        "resolveEntities",
+        "persistResult"
+      ]
+    },
+    "failureType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "failureMessage": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    }
+  },
+  "required": [
+    "tenantId",
+    "rawItemId",
+    "workflowId",
+    "workflowRunId",
+    "failureStage",
+    "failureType",
+    "failureMessage"
+  ],
+  "additionalProperties": false
+}

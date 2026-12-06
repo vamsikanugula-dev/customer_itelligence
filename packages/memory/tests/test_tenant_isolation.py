@@ -1,0 +1,149 @@
+"""Task 1 DoD: tenant A can never read tenant B, including via joins and views."""
+
+import psycopg
+import pytest
+from conftest import ADMIN_URL, NOW, alembic, as_tenant
+
+TENANT_TABLES = [
+    "users",
+    "raw_items",
+    "accounts",
+    "account_aliases",
+    "persons",
+    "person_aliases",
+    "evidence",
+    "needs",
+    "need_evidence",
+    "features",
+    "need_features",
+    "signals",
+    "account_profiles",
+    "embeddings",
+    "feedback_events",
+]
+
+
+def test_app_role_cannot_bypass_rls(app):
+    r = app.execute(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+    ).fetchone()
+    assert r == (False, False)
+
+
+@pytest.mark.parametrize("table", TENANT_TABLES + ["tenants"])
+def test_rls_enabled_and_forced_everywhere(admin, table):
+    r = admin.execute(
+        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname=%s",
+        (table,),
+    ).fetchone()
+    assert r == (True, True), f"{table} missing RLS"
+
+
+def test_no_tenant_context_sees_nothing(app, two_tenants):
+    for t in ("accounts", "evidence", "raw_items", "needs", "tenants"):
+        assert app.execute(f"SELECT count(*) FROM {t}").fetchone()[0] == 0
+
+
+def test_tenant_a_sees_only_own_rows(app, two_tenants):
+    a, b = two_tenants["A"], two_tenants["B"]
+    as_tenant(app, a["tenant"])
+    ids = {r[0] for r in app.execute("SELECT id FROM accounts").fetchall()}
+    assert ids == {a["account"]}
+    assert (
+        app.execute(
+            "SELECT count(*) FROM accounts WHERE id=%s", (b["account"],)
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        app.execute(
+            "SELECT count(*) FROM evidence WHERE id=%s", (b["evidence"],)
+        ).fetchone()[0]
+        == 0
+    )
+    assert app.execute("SELECT count(*) FROM tenants").fetchone()[0] == 1
+
+
+def test_joins_do_not_leak(app, two_tenants):
+    a, b = two_tenants["A"], two_tenants["B"]
+    as_tenant(app, a["tenant"])
+    # join deliberately NOT filtered by tenant_id: RLS must still clamp both sides
+    n = app.execute(
+        """SELECT count(*) FROM evidence e
+           JOIN accounts ac ON ac.id = e.account_id
+           JOIN need_evidence ne ON ne.evidence_id = e.id"""
+    ).fetchone()[0]
+    assert n == 1
+    assert (
+        app.execute(
+            "SELECT count(*) FROM evidence e "
+            "JOIN accounts ac ON ac.id=e.account_id WHERE ac.id=%s",
+            (b["account"],),
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_view_does_not_leak(app, two_tenants):
+    a = two_tenants["A"]
+    as_tenant(app, a["tenant"])
+    rows = app.execute("SELECT tenant_id FROM v_account_needs").fetchall()
+    assert rows and {r[0] for r in rows} == {a["tenant"]}
+
+
+def test_cannot_write_into_other_tenant(app, two_tenants):
+    a, b = two_tenants["A"], two_tenants["B"]
+    as_tenant(app, a["tenant"])
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):  # RLS WITH CHECK
+        app.execute(
+            "INSERT INTO accounts (tenant_id,name) VALUES (%s,'evil')", (b["tenant"],)
+        )
+    app.rollback()
+
+
+def test_cross_tenant_foreign_key_rejected(admin, two_tenants):
+    a, b = two_tenants["A"], two_tenants["B"]
+    # Even as admin (RLS bypassed), tenant A evidence cannot reference
+    # tenant B's account.
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        admin.execute(
+            """INSERT INTO evidence (
+                tenant_id, raw_item_id, account_id, source_type,
+                occurred_at, quote, quote_span, extraction_version
+            )
+               VALUES (%s,%s,%s,'ticket',%s,'q','[5,6)','v1')""",
+            (a["tenant"], a["raw"], b["account"], NOW),
+        )
+
+
+def test_evidence_is_append_only_for_app_role(app, two_tenants):
+    a = two_tenants["A"]
+    as_tenant(app, a["tenant"])
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        app.execute(
+            "UPDATE evidence SET quote='tampered' WHERE id=%s", (a["evidence"],)
+        )
+    app.rollback()
+    as_tenant(app, a["tenant"])
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        app.execute("DELETE FROM evidence WHERE id=%s", (a["evidence"],))
+    app.rollback()
+
+
+def test_tenant_context_does_not_leak_across_pooled_transactions(app, two_tenants):
+    a = two_tenants["A"]
+    as_tenant(app, a["tenant"])
+    app.commit()  # set_config(..., is_local=true) must be gone after commit
+    assert app.execute("SELECT count(*) FROM accounts").fetchone()[0] == 0
+
+
+def test_migrations_roll_back_and_reapply():
+    alembic("downgrade", "base")
+    with psycopg.connect(ADMIN_URL) as c:
+        left = c.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='public' "
+            "AND table_name IN ('tenants','evidence','accounts')"
+        ).fetchone()[0]
+        assert left == 0
+    alembic("upgrade", "head")

@@ -24,3 +24,12 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+.env
+
+
+# Node.js
+node_modules/
+dist/
+coverage/
+npm-debug.log*
