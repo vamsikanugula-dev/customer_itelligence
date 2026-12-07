@@ -1,0 +1,3 @@
+{"id":"ext-001","task":"extraction","input":{"text":"Customer cannot export reports to CSV."},"expected":{"issue":"CSV export failure"},"metadata":{"source":"support_ticket","label_version":"v1"}}
+{"id":"ext-002","task":"extraction","input":{"text":"The dashboard takes 20 seconds to load."},"expected":{"issue":"Slow dashboard loading"},"metadata":{"source":"support_ticket","label_version":"v1"}}
+{"id":"ext-003","task":"extraction","input":{"text":"Users cannot reset their passwords."},"expected":{"issue":"Password reset failure"},"metadata":{"source":"support_ticket","label_version":"v1"}}

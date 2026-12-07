@@ -33,3 +33,6 @@ node_modules/
 dist/
 coverage/
 npm-debug.log*
+
+# Generated evaluation reports
+artifacts/evals/
