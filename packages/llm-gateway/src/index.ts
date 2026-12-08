@@ -1,19 +1,66 @@
+
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./db/pool.js";
+
+import { BedrockMantleProvider } from "./providers/bedrock-mantle.js";
+import { ProviderRegistry } from "./providers/registry.js";
+
+import { ModelRouter } from "./routing/router.js";
+import { RoutedInvoker } from "./routing/invoker.js";
+
 import { createGatewayServer } from "./server.js";
+import { UsageRepository } from "./usage/repository.js";
+import { IdempotencyRepository } from "./idempotency/repository.js";
 
 const config = loadConfig();
 const pool = createDatabasePool();
 
-const server = createGatewayServer(config.jwtAuth, { pool });
+// Register configured providers.
+const registry = new ProviderRegistry();
+
+if (config.mantle) {
+  registry.register(new BedrockMantleProvider(config.mantle));
+}
+
+// Map public model aliases to actual provider model identifiers.
+const router = new ModelRouter(
+  registry,
+  config.mantle
+    ? {
+        "glm-flash": {
+          providerName: "bedrock-mantle",
+          model: config.mantle.defaultModel,
+        },
+      }
+    : {},
+);
+
+const invoker = new RoutedInvoker(router);
+const usageRepository = new UsageRepository(pool);
+const idempotencyRepository = new IdempotencyRepository(pool);
+
+const server = createGatewayServer(config.jwtAuth, {
+  pool,
+  invoker,
+  usageRepository,
+  idempotencyRepository,
+});
 
 server.listen(config.port, config.host, () => {
   console.log(`LLM Gateway listening on http://${config.host}:${config.port}`);
   console.log(`Environment: ${config.environment}`);
+
   console.log(
     `JWT authentication: ${config.jwtAuth ? "configured" : "not configured"}`,
   );
+
+  console.log(
+    `Bedrock Mantle: ${config.mantle ? "configured" : "not configured"}`,
+  );
+
+  console.log(`Available models: ${router.listModels().join(", ") || "none"}`);
   console.log("PostgreSQL connection pool: configured");
+  console.log("Request idempotency: configured");
 });
 
 let shuttingDown = false;
