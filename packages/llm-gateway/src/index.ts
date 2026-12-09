@@ -1,16 +1,22 @@
 
+import dotenv from "dotenv";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { loadConfig } from "./config.js";
 import { createDatabasePool } from "./db/pool.js";
-
 import { BedrockMantleProvider } from "./providers/bedrock-mantle.js";
 import { ProviderRegistry } from "./providers/registry.js";
-
 import { ModelRouter } from "./routing/router.js";
 import { RoutedInvoker } from "./routing/invoker.js";
-
 import { createGatewayServer } from "./server.js";
 import { UsageRepository } from "./usage/repository.js";
 import { IdempotencyRepository } from "./idempotency/repository.js";
+
+// Load .env from the repository root, regardless of the current directory.
+dotenv.config({
+  path: resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env"),
+});
 
 const config = loadConfig();
 const pool = createDatabasePool();

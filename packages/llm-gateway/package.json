@@ -18,6 +18,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "dotenv": "^18.0.10",
     "jose": "^6.3.0",
     "openai": "^7.71.0",
     "pg": "^8.23.1"
