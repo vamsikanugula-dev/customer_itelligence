@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { SignJWT } from "jose";
+import { ProviderError } from "../src/providers/errors.js";
 
 import { createGatewayServer } from "../src/server.js";
 import type { JwtAuthConfig } from "../src/auth/jwt.js";
@@ -690,6 +691,186 @@ test("provider failure marks a claimed idempotency request uncertain", async () 
           duplicate: false,
         }),
       } as never,
+      idempotencyRepository: idempotencyRepository as never,
+    },
+  );
+});
+
+test("provider errors map to the correct HTTP status and safe response", async () => {
+  const token = await createToken();
+
+  const scenarios = [
+    { category: "authentication", retryable: false, status: 502 },
+    { category: "rate_limit", retryable: true, status: 429 },
+    { category: "timeout", retryable: true, status: 504 },
+    { category: "unavailable", retryable: true, status: 503 },
+    { category: "request_rejected", retryable: false, status: 400 },
+    { category: "invalid_response", retryable: false, status: 502 },
+    { category: "unknown", retryable: false, status: 502 },
+  ] as const;
+
+  let invocationCount = 0;
+
+  const invoker = {
+    invoke: async () => {
+      const scenario = scenarios[invocationCount];
+      invocationCount += 1;
+
+      throw new ProviderError("Internal provider error details", {
+        category: scenario.category,
+        retryable: scenario.retryable,
+      });
+    },
+  };
+
+  const usageRepository = {
+    record: async () => ({
+      id: "usage-event-123",
+      duplicate: false,
+    }),
+  };
+
+  await withServer(
+    async (baseUrl) => {
+      for (const scenario of scenarios) {
+        const response = await invokeRequest(baseUrl, token);
+        const body = await response.json();
+
+        assert.equal(response.status, scenario.status);
+
+        assert.deepEqual(body, {
+          error: "provider_error",
+          category: scenario.category,
+          retryable: scenario.retryable,
+        });
+
+        assert.equal(
+          JSON.stringify(body).includes(
+            "Internal provider error details",
+          ),
+          false,
+        );
+      }
+
+      assert.equal(invocationCount, scenarios.length);
+    },
+    authConfig,
+    {
+      invoker: invoker as never,
+      usageRepository: usageRepository as never,
+    },
+  );
+});
+
+
+test("client disconnect aborts invocation and marks idempotency uncertain", async () => {
+  const token = await createToken();
+
+  let receivedSignal: AbortSignal | undefined;
+  let uncertainCallCount = 0;
+
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  let markUncertain!: () => void;
+  const uncertain = new Promise<void>((resolve) => {
+    markUncertain = resolve;
+  });
+
+  const invoker = {
+    invoke: async (
+      _request: unknown,
+      options?: { signal?: AbortSignal },
+    ) => {
+      receivedSignal = options?.signal;
+      markStarted();
+
+      return new Promise((_, reject) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => {
+            reject(
+              Object.assign(new Error("Request aborted"), {
+                name: "AbortError",
+              }),
+            );
+          },
+          { once: true },
+        );
+      });
+    },
+  };
+
+  const idempotencyRepository = {
+    claim: async () => ({
+      outcome: "claimed",
+      id: "cancelled-request-123",
+    }),
+
+    complete: async () => {
+      throw new Error("Cancelled request should not complete.");
+    },
+
+    markUncertain: async (
+      receivedTenantId: string,
+      receivedId: string,
+    ) => {
+      assert.equal(receivedTenantId, tenantId);
+      assert.equal(receivedId, "cancelled-request-123");
+
+      uncertainCallCount += 1;
+      markUncertain();
+    },
+  };
+
+  const usageRepository = {
+    record: async () => ({
+      id: "usage-event-123",
+      duplicate: false,
+    }),
+  };
+
+  await withServer(
+    async (baseUrl) => {
+      const controller = new AbortController();
+
+      const request = fetch(
+        `${baseUrl}/v1/llm/invoke`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            "Idempotency-Key": "cancel-test-key",
+          },
+          body: JSON.stringify(validRequestBody),
+          signal: controller.signal,
+        },
+      );
+
+      await started;
+
+      controller.abort();
+
+      await assert.rejects(
+        request,
+        (error: unknown) =>
+          error instanceof Error &&
+          error.name === "AbortError",
+      );
+
+      await uncertain;
+
+      assert.ok(receivedSignal instanceof AbortSignal);
+      assert.equal(receivedSignal.aborted, true);
+      assert.equal(uncertainCallCount, 1);
+    },
+    authConfig,
+    {
+      invoker: invoker as never,
+      usageRepository: usageRepository as never,
       idempotencyRepository: idempotencyRepository as never,
     },
   );

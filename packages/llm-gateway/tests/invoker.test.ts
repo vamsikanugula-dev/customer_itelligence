@@ -133,3 +133,55 @@ test("rejects unknown model routes", async () => {
 
   assert.equal(provider.calls, 0);
 });
+
+test("propagates caller cancellation to the provider without retrying", async () => {
+  const provider = new TestProvider();
+  const invoker = createInvoker(provider);
+  const controller = new AbortController();
+
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  provider.invoke = async (
+    _request: ModelInvocationRequest,
+    options?: ProviderInvocationOptions,
+  ): Promise<ModelInvocationResponse> => {
+    provider.calls += 1;
+    provider.receivedSignal = options?.signal;
+    markStarted();
+
+    return new Promise<ModelInvocationResponse>((_, reject) => {
+      options?.signal?.addEventListener(
+        "abort",
+        () => {
+          reject(
+            Object.assign(new Error("Request aborted"), {
+              name: "AbortError",
+            }),
+          );
+        },
+        { once: true },
+      );
+    });
+  };
+
+  const invocation = invoker.invoke(
+    createRequest(),
+    { signal: controller.signal },
+  );
+
+  await started;
+  controller.abort();
+
+  await assert.rejects(
+    invocation,
+    (error: unknown) =>
+      error instanceof Error && error.name === "AbortError",
+  );
+
+  assert.equal(provider.calls, 1);
+  assert.ok(provider.receivedSignal instanceof AbortSignal);
+  assert.equal(provider.receivedSignal.aborted, true);
+});

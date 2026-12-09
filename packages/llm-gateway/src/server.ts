@@ -8,6 +8,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 
+import { ProviderError } from "./providers/errors.js";
+
 import {
   AuthenticationError,
   verifyAccessToken,
@@ -275,6 +277,7 @@ function calculateRequestHash(body: InvocationBody): string {
     .digest("hex");
 }
 
+
 export function createGatewayServer(
   authConfig: JwtAuthConfig | null = null,
   dependencies: GatewayDependencies = {},
@@ -282,22 +285,47 @@ export function createGatewayServer(
   return createServer(async (request, response) => {
     let claimedRecord: ClaimedIdempotencyRecord | null = null;
 
+    // Track whether the client disconnects or aborts the request.
+    const cancellationController = new AbortController();
+
+    request.on("aborted", () => {
+      cancellationController.abort();
+    });
+
+    response.on("close", () => {
+      // A normal completed response also emits "close".
+      // Only treat it as cancellation if it did not finish.
+      if (!response.writableEnded) {
+        cancellationController.abort();
+      }
+    });
+
+    // Never attempt to write to a disconnected client.
+    const send = (
+      status: number,
+      body: Record<string, unknown>,
+      headers: Record<string, string> = {},
+    ): void => {
+      if (
+        !cancellationController.signal.aborted &&
+        !response.destroyed &&
+        !response.writableEnded
+      ) {
+        sendJson(response, status, body, headers);
+      }
+    };
+
     const method = request.method ?? "GET";
     const pathname = (request.url ?? "/").split("?")[0];
 
     if (pathname === "/health/live" || pathname === "/health/ready") {
       if (method !== "GET") {
-        sendJson(
-          response,
-          405,
-          { error: "method_not_allowed" },
-          { Allow: "GET" },
-        );
+        send(405, { error: "method_not_allowed" }, { Allow: "GET" });
         return;
       }
 
       if (pathname === "/health/live") {
-        sendJson(response, 200, {
+        send(200, {
           status: "alive",
           service: "llm-gateway",
         });
@@ -308,7 +336,7 @@ export function createGatewayServer(
         try {
           await dependencies.pool.query("SELECT 1");
         } catch {
-          sendJson(response, 503, {
+          send(503, {
             error: "database_unavailable",
             service: "llm-gateway",
           });
@@ -316,7 +344,7 @@ export function createGatewayServer(
         }
       }
 
-      sendJson(response, 200, {
+      send(200, {
         status: "ready",
         service: "llm-gateway",
       });
@@ -324,22 +352,17 @@ export function createGatewayServer(
     }
 
     if (pathname !== "/v1/llm/invoke") {
-      sendJson(response, 404, { error: "not_found" });
+      send(404, { error: "not_found" });
       return;
     }
 
     if (method !== "POST") {
-      sendJson(
-        response,
-        405,
-        { error: "method_not_allowed" },
-        { Allow: "POST" },
-      );
+      send(405, { error: "method_not_allowed" }, { Allow: "POST" });
       return;
     }
 
     if (!authConfig) {
-      sendJson(response, 503, {
+      send(503, {
         error: "authentication_not_configured",
       });
       return;
@@ -349,7 +372,7 @@ export function createGatewayServer(
     const match = authorization?.match(/^Bearer ([^\s]+)$/i);
 
     if (!match?.[1]) {
-      sendJson(response, 401, { error: "unauthorized" });
+      send(401, { error: "unauthorized" });
       return;
     }
 
@@ -359,7 +382,7 @@ export function createGatewayServer(
       const invoker = dependencies.invoker;
 
       if (!invoker) {
-        sendJson(response, 503, {
+        send(503, {
           error: "model_invocation_unavailable",
         });
         return;
@@ -368,7 +391,7 @@ export function createGatewayServer(
       const usageRepository = dependencies.usageRepository;
 
       if (!usageRepository) {
-        sendJson(response, 503, {
+        send(503, {
           error: "usage_tracking_unavailable",
         });
         return;
@@ -377,7 +400,7 @@ export function createGatewayServer(
       const contentType = request.headers["content-type"];
 
       if (!contentType?.toLowerCase().startsWith("application/json")) {
-        sendJson(response, 415, {
+        send(415, {
           error: "unsupported_media_type",
         });
         return;
@@ -390,10 +413,11 @@ export function createGatewayServer(
       const idempotencyKey = getIdempotencyKey(request);
 
       if (idempotencyKey !== undefined) {
-        const idempotencyRepository = dependencies.idempotencyRepository;
+        const idempotencyRepository =
+          dependencies.idempotencyRepository;
 
         if (!idempotencyRepository) {
-          sendJson(response, 503, {
+          send(503, {
             error: "idempotency_storage_unavailable",
           });
           return;
@@ -408,16 +432,16 @@ export function createGatewayServer(
         );
 
         if (claim.outcome === "conflict") {
-          sendJson(response, 409, {
+          send(409, {
             error: "idempotency_key_reused",
-            message: "This key was already used with a different request.",
+            message:
+              "This key was already used with a different request.",
           });
           return;
         }
 
         if (claim.outcome === "in_progress") {
-          sendJson(
-            response,
+          send(
             409,
             { error: "request_in_progress" },
             { "Retry-After": "1" },
@@ -426,7 +450,7 @@ export function createGatewayServer(
         }
 
         if (claim.outcome === "uncertain") {
-          sendJson(response, 409, {
+          send(409, {
             error: "request_outcome_uncertain",
             message:
               "The previous request may have reached the provider. Do not retry it with a new key automatically.",
@@ -435,8 +459,7 @@ export function createGatewayServer(
         }
 
         if (claim.outcome === "replay") {
-          sendJson(
-            response,
+          send(
             claim.response.status,
             claim.response.body,
           );
@@ -462,7 +485,11 @@ export function createGatewayServer(
           : {}),
       };
 
-      const result = await invoker.invoke(invocationRequest);
+      // Propagate HTTP client cancellation into the invocation.
+      const result = await invoker.invoke(
+        invocationRequest,
+        { signal: cancellationController.signal },
+      );
 
       const cost = calculateUsageCost({
         provider: result.provider,
@@ -502,7 +529,7 @@ export function createGatewayServer(
         latencyMs: result.latencyMs,
       };
 
-      // Store the exact successful response before returning it.
+      // Persist the successful response before returning it.
       if (claimedRecord && dependencies.idempotencyRepository) {
         await dependencies.idempotencyRepository.complete(
           claimedRecord.tenantId,
@@ -516,9 +543,29 @@ export function createGatewayServer(
         claimedRecord = null;
       }
 
-      sendJson(response, 200, responseBody);
+      send(200, responseBody);
     } catch (error) {
-      // Never automatically repeat a provider call whose outcome is unknown.
+      // Client cancellation is not a provider failure.
+      if (cancellationController.signal.aborted) {
+        // The provider may already have processed the request.
+        // Preserve that uncertainty rather than allowing an unsafe retry.
+        if (claimedRecord && dependencies.idempotencyRepository) {
+          try {
+            await dependencies.idempotencyRepository.markUncertain(
+              claimedRecord.tenantId,
+              claimedRecord.id,
+            );
+          } catch {
+            // Preserve the cancellation outcome.
+          }
+
+          claimedRecord = null;
+        }
+
+        return;
+      }
+
+      // For ordinary errors, preserve existing idempotency behavior.
       if (claimedRecord && dependencies.idempotencyRepository) {
         try {
           await dependencies.idempotencyRepository.markUncertain(
@@ -534,12 +581,12 @@ export function createGatewayServer(
       }
 
       if (error instanceof AuthenticationError) {
-        sendJson(response, 401, { error: "unauthorized" });
+        send(401, { error: "unauthorized" });
         return;
       }
 
       if (error instanceof InvalidRequestError) {
-        sendJson(response, 400, {
+        send(400, {
           error: "invalid_request",
           message: error.message,
         });
@@ -547,20 +594,39 @@ export function createGatewayServer(
       }
 
       if (error instanceof UsageRecordingError) {
-        sendJson(response, 503, {
+        send(503, {
           error: "usage_recording_failed",
         });
         return;
       }
 
+      if (error instanceof ProviderError) {
+        const statusByCategory = {
+          authentication: 502,
+          rate_limit: 429,
+          timeout: 504,
+          unavailable: 503,
+          request_rejected: 400,
+          invalid_response: 502,
+          unknown: 502,
+        } as const;
+
+        send(statusByCategory[error.category], {
+          error: "provider_error",
+          category: error.category,
+          retryable: error.retryable,
+        });
+        return;
+      }
+
       if (error instanceof ModelRouteNotFoundError) {
-        sendJson(response, 400, {
+        send(400, {
           error: "model_not_available",
         });
         return;
       }
 
-      sendJson(response, 502, {
+      send(502, {
         error: "provider_invocation_failed",
       });
     }

@@ -1,3 +1,4 @@
+import { ProviderError } from "../providers/errors.js";
 
 export class AttemptTimeoutError extends Error {
   constructor(timeoutMs: number) {
@@ -7,19 +8,10 @@ export class AttemptTimeoutError extends Error {
 }
 
 export interface RetryOptions {
-  /** Total attempts, including the first attempt. */
   readonly maxAttempts?: number;
-
-  /** Timeout for each individual attempt. */
   readonly timeoutMs?: number;
-
-  /** Initial exponential backoff delay. */
   readonly initialDelayMs?: number;
-
-  /** Maximum backoff delay. */
   readonly maxDelayMs?: number;
-
-  /** Injectable for deterministic tests. */
   readonly sleep?: (ms: number) => Promise<void>;
   readonly random?: () => number;
 }
@@ -39,6 +31,18 @@ const RETRYABLE_NETWORK_CODES = new Set([
   "UND_ERR_SOCKET",
 ]);
 
+function createAbortError(): Error {
+  const error = new Error("Operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+}
+
 function getProperty(
   value: unknown,
   property: string,
@@ -51,6 +55,17 @@ function getProperty(
 }
 
 export function isRetryableError(error: unknown): boolean {
+  if (
+    error instanceof Error &&
+    error.name === "AbortError"
+  ) {
+    return false;
+  }
+
+  if (error instanceof ProviderError) {
+    return error.retryable;
+  }
+
   if (error instanceof AttemptTimeoutError) {
     return true;
   }
@@ -67,6 +82,7 @@ export function isRetryableError(error: unknown): boolean {
   }
 
   const code = getProperty(error, "code");
+
   if (
     typeof code === "string" &&
     RETRYABLE_NETWORK_CODES.has(code)
@@ -97,10 +113,27 @@ function sleep(ms: number): Promise<void> {
 async function runWithTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
+  callerSignal?: AbortSignal,
 ): Promise<T> {
+  throwIfAborted(callerSignal);
+
   const controller = new AbortController();
 
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  let rejectCallerAbort: ((error: Error) => void) | undefined;
+
+  const callerAbortPromise = new Promise<never>((_, reject) => {
+    rejectCallerAbort = reject;
+  });
+
+  const onCallerAbort = (): void => {
+    controller.abort();
+    rejectCallerAbort?.(createAbortError());
+  };
+
+  callerSignal?.addEventListener("abort", onCallerAbort, {
+    once: true,
+  });
 
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutHandle = setTimeout(() => {
@@ -110,20 +143,64 @@ async function runWithTimeout<T>(
   });
 
   try {
+    throwIfAborted(callerSignal);
+
     return await Promise.race([
-      operation(controller.signal),
+      Promise.resolve().then(() => operation(controller.signal)),
       timeoutPromise,
+      ...(callerSignal ? [callerAbortPromise] : []),
     ]);
   } finally {
     if (timeoutHandle !== undefined) {
       clearTimeout(timeoutHandle);
     }
+
+    callerSignal?.removeEventListener("abort", onCallerAbort);
+  }
+}
+
+async function waitForRetry(
+  delayMs: number,
+  sleepFn: (ms: number) => Promise<void>,
+  callerSignal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(callerSignal);
+
+  if (!callerSignal) {
+    await sleepFn(delayMs);
+    return;
+  }
+
+  let rejectAbort: ((error: Error) => void) | undefined;
+
+  const abortPromise = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
+
+  const onAbort = (): void => {
+    rejectAbort?.(createAbortError());
+  };
+
+  callerSignal.addEventListener("abort", onAbort, {
+    once: true,
+  });
+
+  try {
+    await Promise.race([
+      sleepFn(delayMs),
+      abortPromise,
+    ]);
+
+    throwIfAborted(callerSignal);
+  } finally {
+    callerSignal.removeEventListener("abort", onAbort);
   }
 }
 
 export async function withRetry<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   options: RetryOptions = {},
+  callerSignal?: AbortSignal,
 ): Promise<T> {
   const {
     maxAttempts = 3,
@@ -151,9 +228,19 @@ export async function withRetry<T>(
   }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    throwIfAborted(callerSignal);
+
     try {
-      return await runWithTimeout(operation, timeoutMs);
+      return await runWithTimeout(
+        operation,
+        timeoutMs,
+        callerSignal,
+      );
     } catch (error) {
+      if (callerSignal?.aborted) {
+        throw createAbortError();
+      }
+
       if (
         attempt === maxAttempts ||
         !isRetryableError(error)
@@ -166,11 +253,10 @@ export async function withRetry<T>(
         initialDelayMs * 2 ** (attempt - 1),
       );
 
-      // Full jitter: random delay between zero and the exponential cap.
       const randomValue = Math.min(1, Math.max(0, random()));
       const delayMs = Math.floor(exponentialDelay * randomValue);
 
-      await sleepFn(delayMs);
+      await waitForRetry(delayMs, sleepFn, callerSignal);
     }
   }
 

@@ -120,3 +120,61 @@ test("aborts an attempt when its timeout expires", async () => {
 
   assert.equal(signalAborted, true);
 });
+
+test("does not retry when the caller aborts an attempt", async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  let attemptSignal: AbortSignal | undefined;
+
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  const invocation = withRetry(
+    async (signal) => {
+      attempts += 1;
+      attemptSignal = signal;
+      markStarted();
+
+      return new Promise<string>((_, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            reject(
+              Object.assign(new Error("Request aborted"), {
+                name: "AbortError",
+              }),
+            );
+          },
+          { once: true },
+        );
+      });
+    },
+    {
+      maxAttempts: 3,
+      sleep: async () => {},
+    },
+    controller.signal,
+  );
+
+  await started;
+  controller.abort();
+
+  await assert.rejects(
+    invocation,
+    (error: unknown) =>
+      error instanceof Error && error.name === "AbortError",
+  );
+
+  assert.equal(attempts, 1);
+  assert.equal(attemptSignal?.aborted, true);
+});
+
+test("recognizes caller cancellation as non-retryable", () => {
+  const error = Object.assign(new Error("Request aborted"), {
+    name: "AbortError",
+  });
+
+  assert.equal(isRetryableError(error), false);
+});
