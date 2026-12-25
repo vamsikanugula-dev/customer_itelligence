@@ -20,6 +20,10 @@ TENANT_TABLES = [
     "account_profiles",
     "embeddings",
     "feedback_events",
+    "deals",
+    "connector_installations",
+    "connector_sync_state",
+    "connector_sync_runs",
 ]
 
 
@@ -127,6 +131,44 @@ def test_evidence_is_append_only_for_app_role(app, two_tenants):
     as_tenant(app, a["tenant"])
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         app.execute("DELETE FROM evidence WHERE id=%s", (a["evidence"],))
+    app.rollback()
+
+
+def test_same_crm_id_is_isolated_between_tenants(app, two_tenants):
+    a, b = two_tenants["A"], two_tenants["B"]
+    shared_crm_id = "shared-crm-company-001"
+
+    as_tenant(app, a["tenant"])
+    app.execute(
+        """
+        INSERT INTO accounts (tenant_id, crm_id, name)
+        VALUES (%s, %s, %s)
+        """,
+        (a["tenant"], shared_crm_id, "Tenant A Company"),
+    )
+
+    as_tenant(app, b["tenant"])
+    app.execute(
+        """
+        INSERT INTO accounts (tenant_id, crm_id, name)
+        VALUES (%s, %s, %s)
+        """,
+        (b["tenant"], shared_crm_id, "Tenant B Company"),
+    )
+
+    as_tenant(app, a["tenant"])
+    rows_a = app.execute(
+        "SELECT name FROM accounts WHERE crm_id = %s",
+        (shared_crm_id,),
+    ).fetchall()
+    assert rows_a == [("Tenant A Company",)]
+
+    as_tenant(app, b["tenant"])
+    rows_b = app.execute(
+        "SELECT name FROM accounts WHERE crm_id = %s",
+        (shared_crm_id,),
+    ).fetchall()
+    assert rows_b == [("Tenant B Company",)]
     app.rollback()
 
 

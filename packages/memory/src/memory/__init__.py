@@ -2,7 +2,11 @@ from .db import Database, tenant_tx
 from .ingestion import ingest_raw_item
 from .repos import (
     AccountRepo,
+    ConnectorInstallationRepo,
+    ConnectorSyncRepo,
+    ConnectorWebhookEventRepo,
     DeadLetterRepo,
+    DealRepo,
     EvidenceRepo,
     PersonRepo,
     ProcessedResultRepo,
@@ -15,6 +19,9 @@ __all__ = [
     "Database",
     "tenant_tx",
     "AccountRepo",
+    "ConnectorInstallationRepo",
+    "ConnectorSyncRepo",
+    "ConnectorWebhookEventRepo",
     "DeadLetterRepo",
     "EvidenceRepo",
     "PersonRepo",
@@ -23,4 +30,5 @@ __all__ = [
     "TenantConcurrencyRepo",
     "S3RawStore",
     "ingest_raw_item",
+    "DealRepo",
 ]

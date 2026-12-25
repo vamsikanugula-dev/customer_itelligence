@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -26,14 +28,42 @@ class AccountRepo(_Repo):
         domain: str | None = None,
         segment_attrs: dict | None = None,
     ) -> Row:
+        """Create or update an account using its stable CRM ID."""
         return self.conn.execute(
-            """INSERT INTO accounts (tenant_id, crm_id, name, domain, segment_attrs)
-               VALUES (%s,%s,%s,%s,%s)
-               ON CONFLICT (tenant_id, crm_id)
-               DO UPDATE SET name = EXCLUDED.name, domain = EXCLUDED.domain,
-                             segment_attrs = EXCLUDED.segment_attrs
-               RETURNING *""",
-            (self.tenant_id, crm_id, name, domain, Jsonb(segment_attrs or {})),
+            """
+            INSERT INTO accounts (
+                tenant_id, crm_id, name, domain, segment_attrs
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, crm_id)
+            DO UPDATE SET
+                name = EXCLUDED.name,
+                domain = EXCLUDED.domain,
+                segment_attrs = EXCLUDED.segment_attrs,
+                archived_at = NULL,
+                updated_at = now()
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                crm_id,
+                name,
+                domain,
+                Jsonb(segment_attrs or {}),
+            ),
+        ).fetchone()
+
+    def archive_by_crm_id(self, crm_id: str) -> Row | None:
+        """Soft-delete an account archived in the CRM."""
+        return self.conn.execute(
+            """
+            UPDATE accounts
+            SET archived_at = COALESCE(archived_at, now()),
+                updated_at = now()
+            WHERE tenant_id = %s AND crm_id = %s
+            RETURNING *
+            """,
+            (self.tenant_id, crm_id),
         ).fetchone()
 
     def get(self, account_id: UUID) -> Row | None:
@@ -69,6 +99,16 @@ class AccountRepo(_Repo):
                  AND al.valid_to IS NULL""",
             (alias_type, alias_value),
         ).fetchall()
+
+    def get_by_crm_id(self, crm_id: str) -> Row | None:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM accounts
+            WHERE tenant_id = %s AND crm_id = %s
+            """,
+            (self.tenant_id, crm_id),
+        ).fetchone()
 
 
 class PersonRepo(_Repo):
@@ -108,6 +148,148 @@ class PersonRepo(_Repo):
             RETURNING *
             """,
             (self.tenant_id, account_id, name, email, role),
+        ).fetchone()
+
+    def upsert_by_crm_id(
+        self,
+        crm_id: str,
+        account_id: UUID | None,
+        name: str | None,
+        email: str | None,
+        role: str | None = None,
+    ) -> Row:
+        """Create or update a person using the CRM's stable external ID."""
+        return self.conn.execute(
+            """
+            INSERT INTO persons (
+                tenant_id, crm_id, account_id, name, email, role
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, crm_id)
+            WHERE crm_id IS NOT NULL
+            DO UPDATE SET
+                account_id = EXCLUDED.account_id,
+                name = EXCLUDED.name,
+                email = EXCLUDED.email,
+                role = EXCLUDED.role,
+                archived_at = NULL,
+                updated_at = now()
+            RETURNING *
+            """,
+            (self.tenant_id, crm_id, account_id, name, email, role),
+        ).fetchone()
+
+    def archive_by_crm_id(self, crm_id: str) -> Row | None:
+        """Soft-delete a person archived in the CRM."""
+        return self.conn.execute(
+            """
+            UPDATE persons
+            SET archived_at = COALESCE(archived_at, now()),
+                updated_at = now()
+            WHERE tenant_id = %s AND crm_id = %s
+            RETURNING *
+            """,
+            (self.tenant_id, crm_id),
+        ).fetchone()
+
+    def get_by_crm_id(self, crm_id: str) -> Row | None:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM persons
+            WHERE tenant_id = %s AND crm_id = %s
+            """,
+            (self.tenant_id, crm_id),
+        ).fetchone()
+
+
+class DealRepo(_Repo):
+    """Create, update, and archive CRM deals."""
+
+    def upsert_by_crm_id(
+        self,
+        crm_id: str,
+        account_id: UUID | None,
+        name: str,
+        stage: str | None = None,
+        pipeline: str | None = None,
+        amount: Decimal | None = None,
+        currency: str | None = None,
+        close_date: date | None = None,
+        properties: dict | None = None,
+        archived: bool = False,
+    ) -> Row:
+        """Create or update a deal using its stable CRM ID."""
+        return self.conn.execute(
+            """
+            INSERT INTO deals (
+                tenant_id,
+                crm_id,
+                account_id,
+                name,
+                stage,
+                pipeline,
+                amount,
+                currency,
+                close_date,
+                properties,
+                archived_at
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                CASE WHEN %s THEN now() ELSE NULL END
+            )
+            ON CONFLICT (tenant_id, crm_id)
+            DO UPDATE SET
+                account_id = EXCLUDED.account_id,
+                name = EXCLUDED.name,
+                stage = EXCLUDED.stage,
+                pipeline = EXCLUDED.pipeline,
+                amount = EXCLUDED.amount,
+                currency = EXCLUDED.currency,
+                close_date = EXCLUDED.close_date,
+                properties = EXCLUDED.properties,
+                archived_at = EXCLUDED.archived_at,
+                updated_at = now()
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                crm_id,
+                account_id,
+                name,
+                stage,
+                pipeline,
+                amount,
+                currency,
+                close_date,
+                Jsonb(properties or {}),
+                archived,
+            ),
+        ).fetchone()
+
+    def archive_by_crm_id(self, crm_id: str) -> Row | None:
+        """Soft-delete a deal that was archived in the CRM."""
+        return self.conn.execute(
+            """
+            UPDATE deals
+            SET archived_at = COALESCE(archived_at, now()),
+                updated_at = now()
+            WHERE tenant_id = %s
+              AND crm_id = %s
+            RETURNING *
+            """,
+            (self.tenant_id, crm_id),
+        ).fetchone()
+
+    def get_by_crm_id(self, crm_id: str) -> Row | None:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM deals
+            WHERE tenant_id = %s AND crm_id = %s
+            """,
+            (self.tenant_id, crm_id),
         ).fetchone()
 
 
@@ -730,3 +912,691 @@ class ProcessedResultRepo(_Repo):
         )
 
         return inserted
+
+
+class ConnectorInstallationRepo(_Repo):
+    """Manage tenant-scoped CRM connector installations."""
+
+    def create(
+        self,
+        provider: str,
+        external_account_id: str,
+        display_name: str,
+        credential_ref: str | None = None,
+        webhook_secret_ref: str | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> Row:
+        """Register a CRM connector installation."""
+        return self.conn.execute(
+            """
+            INSERT INTO connector_installations (
+                tenant_id,
+                provider,
+                external_account_id,
+                display_name,
+                credential_ref,
+                webhook_secret_ref,
+                config
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                provider,
+                external_account_id,
+                display_name,
+                credential_ref,
+                webhook_secret_ref,
+                Jsonb(config or {}),
+            ),
+        ).fetchone()
+
+    def get(self, installation_id: UUID) -> Row | None:
+        """Get an installation by its ID."""
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM connector_installations
+            WHERE tenant_id = %s
+              AND id = %s
+            """,
+            (self.tenant_id, installation_id),
+        ).fetchone()
+
+    def get_by_provider_account(
+        self,
+        provider: str,
+        external_account_id: str,
+    ) -> Row | None:
+        """Find an installation using its provider and external account ID."""
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM connector_installations
+            WHERE tenant_id = %s
+              AND provider = %s
+              AND external_account_id = %s
+            """,
+            (self.tenant_id, provider, external_account_id),
+        ).fetchone()
+
+    def upsert_oauth_installation(
+        self,
+        provider: str,
+        external_account_id: str,
+        display_name: str,
+        credential_ref: str,
+        config: dict[str, Any] | None = None,
+    ) -> Row:
+        """Create or prepare an OAuth installation for token storage.
+
+        Existing disabled installations remain disabled. Other existing
+        installations move to reauthorization_required until new tokens
+        have been stored successfully.
+        """
+        row = self.conn.execute(
+            """
+            INSERT INTO connector_installations (
+                tenant_id,
+                provider,
+                external_account_id,
+                display_name,
+                status,
+                credential_ref,
+                config
+            )
+            VALUES (%s, %s, %s, %s, 'reauthorization_required', %s, %s)
+            ON CONFLICT (tenant_id, provider, external_account_id)
+            DO UPDATE SET
+                display_name = EXCLUDED.display_name,
+                credential_ref = EXCLUDED.credential_ref,
+                config = EXCLUDED.config,
+                status = CASE
+                    WHEN connector_installations.status = 'disabled'
+                    THEN 'disabled'
+                    ELSE 'reauthorization_required'
+                END,
+                updated_at = now()
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                provider,
+                external_account_id,
+                display_name,
+                credential_ref,
+                Jsonb(config or {}),
+            ),
+        ).fetchone()
+
+        if row is None:
+            raise RuntimeError("Could not upsert OAuth installation")
+
+        return row
+
+    def set_status(
+        self,
+        installation_id: UUID,
+        status: str,
+    ) -> Row:
+        """Update an installation's lifecycle status."""
+        row = self.conn.execute(
+            """
+            UPDATE connector_installations
+            SET status = %s,
+                updated_at = now()
+            WHERE tenant_id = %s
+              AND id = %s
+            RETURNING *
+            """,
+            (status, self.tenant_id, installation_id),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"Connector installation {installation_id} does not exist")
+
+        return row
+
+    def mark_reauthorization_required_if_not_disabled(
+        self,
+        installation_id: UUID,
+    ) -> Row | None:
+        """Require reauthorization without overriding a disabled installation."""
+        return self.conn.execute(
+            """
+            UPDATE connector_installations
+            SET status = 'reauthorization_required',
+                updated_at = now()
+            WHERE tenant_id = %s
+              AND id = %s
+              AND status <> 'disabled'
+            RETURNING *
+            """,
+            (self.tenant_id, installation_id),
+        ).fetchone()
+
+    def activate_if_not_disabled(
+        self,
+        installation_id: UUID,
+    ) -> Row | None:
+        """Activate an installation unless it has been disabled."""
+        return self.conn.execute(
+            """
+            UPDATE connector_installations
+            SET status = 'active',
+                updated_at = now()
+            WHERE tenant_id = %s
+              AND id = %s
+              AND status <> 'disabled'
+            RETURNING *
+            """,
+            (self.tenant_id, installation_id),
+        ).fetchone()
+
+
+class ConnectorSyncRepo(_Repo):
+    """Manage CRM synchronization state, runs, and checkpoints."""
+
+    def ensure_state(
+        self,
+        installation_id: UUID,
+        object_type: str,
+    ) -> Row:
+        """Create sync state if it does not already exist."""
+        self.conn.execute(
+            """
+            INSERT INTO connector_sync_state (
+                tenant_id, installation_id, object_type
+            )
+            VALUES (%s, %s, %s)
+            ON CONFLICT (tenant_id, installation_id, object_type)
+            DO NOTHING
+            """,
+            (self.tenant_id, installation_id, object_type),
+        )
+        return self.get_state(installation_id, object_type)
+
+    def get_state(
+        self,
+        installation_id: UUID,
+        object_type: str,
+    ) -> Row:
+        """Retrieve the saved state for one CRM object type."""
+        row = self.conn.execute(
+            """
+            SELECT *
+            FROM connector_sync_state
+            WHERE tenant_id = %s
+              AND installation_id = %s
+              AND object_type = %s
+            """,
+            (self.tenant_id, installation_id, object_type),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError("Connector sync state does not exist")
+
+        return row
+
+    def start_run(
+        self,
+        installation_id: UUID,
+        object_type: str,
+        sync_type: str,
+        cursor_start: dict[str, Any] | None = None,
+    ) -> Row:
+        """Start a sync run, preventing concurrent runs and enforcing backoff."""
+        self.ensure_state(installation_id, object_type)
+
+        state = self.conn.execute(
+            """
+            SELECT *
+            FROM connector_sync_state
+            WHERE tenant_id = %s
+            AND installation_id = %s
+            AND object_type = %s
+            FOR UPDATE
+            """,
+            (self.tenant_id, installation_id, object_type),
+        ).fetchone()
+
+        if state["status"] == "running":
+            raise ValueError(f"A sync is already running for {object_type}")
+
+        if state["backoff_until"] is not None:
+            backoff_until = state["backoff_until"]
+
+            if backoff_until > datetime.now(UTC):
+                raise ValueError(
+                    f"Sync for {object_type} is in backoff until "
+                    f"{backoff_until.isoformat()}"
+                )
+
+        run = self.conn.execute(
+            """
+            INSERT INTO connector_sync_runs (
+                tenant_id,
+                installation_id,
+                object_type,
+                sync_type,
+                status,
+                cursor_start,
+                started_at
+            )
+            VALUES (%s, %s, %s, %s, 'running', %s, now())
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                installation_id,
+                object_type,
+                sync_type,
+                Jsonb(cursor_start) if cursor_start is not None else None,
+            ),
+        ).fetchone()
+
+        self.conn.execute(
+            """
+            UPDATE connector_sync_state
+            SET status = 'running',
+                backoff_until = NULL,
+                last_error_code = NULL,
+                last_error_message = NULL
+            WHERE tenant_id = %s
+            AND installation_id = %s
+            AND object_type = %s
+            """,
+            (self.tenant_id, installation_id, object_type),
+        )
+
+        return run
+
+    def checkpoint_page(
+        self,
+        run_id: UUID,
+        next_cursor: dict[str, Any] | None,
+        has_more: bool,
+        records_fetched: int,
+        records_created: int,
+        records_updated: int,
+        records_archived: int,
+    ) -> Row:
+        """Persist page progress and its cursor in the same transaction."""
+        if (
+            min(
+                records_fetched,
+                records_created,
+                records_updated,
+                records_archived,
+            )
+            < 0
+        ):
+            raise ValueError("Record counts cannot be negative")
+
+        run = self.conn.execute(
+            """
+            SELECT *
+            FROM connector_sync_runs
+            WHERE tenant_id = %s
+              AND id = %s
+            FOR UPDATE
+            """,
+            (self.tenant_id, run_id),
+        ).fetchone()
+
+        if run is None:
+            raise ValueError(f"Sync run {run_id} does not exist")
+
+        if run["status"] != "running":
+            raise ValueError("Cannot checkpoint a sync run that is not running")
+
+        if has_more and next_cursor is None:
+            raise ValueError("A next cursor is required when more pages exist")
+
+        cursor_json = Jsonb(next_cursor) if next_cursor is not None else None
+
+        updated_run = self.conn.execute(
+            """
+            UPDATE connector_sync_runs
+            SET cursor_end = COALESCE(%s, cursor_end),
+                records_fetched = records_fetched + %s,
+                records_created = records_created + %s,
+                records_updated = records_updated + %s,
+                records_archived = records_archived + %s,
+                status = CASE WHEN %s THEN 'running' ELSE 'succeeded' END,
+                finished_at = CASE WHEN %s THEN NULL ELSE now() END
+            WHERE tenant_id = %s
+              AND id = %s
+            RETURNING *
+            """,
+            (
+                cursor_json,
+                records_fetched,
+                records_created,
+                records_updated,
+                records_archived,
+                has_more,
+                has_more,
+                self.tenant_id,
+                run_id,
+            ),
+        ).fetchone()
+
+        if run["sync_type"] == "backfill":
+            self.conn.execute(
+                """
+                UPDATE connector_sync_state
+                SET backfill_cursor = %s,
+                    backfill_completed_at =
+                        CASE WHEN %s THEN NULL ELSE now() END,
+                    status = CASE WHEN %s THEN 'running' ELSE 'idle' END,
+                    last_synced_at = CASE WHEN %s THEN last_synced_at ELSE now() END,
+                    consecutive_failures = CASE
+                        WHEN %s THEN consecutive_failures
+                        ELSE 0
+                    END
+                WHERE tenant_id = %s
+                  AND installation_id = %s
+                  AND object_type = %s
+                """,
+                (
+                    cursor_json if has_more else None,
+                    has_more,
+                    has_more,
+                    has_more,
+                    has_more,
+                    self.tenant_id,
+                    run["installation_id"],
+                    run["object_type"],
+                ),
+            )
+        elif run["sync_type"] == "incremental":
+            self.conn.execute(
+                """
+                UPDATE connector_sync_state
+                SET incremental_cursor = COALESCE(%s, incremental_cursor),
+                    status = CASE WHEN %s THEN 'running' ELSE 'idle' END,
+                    last_synced_at = CASE WHEN %s THEN last_synced_at ELSE now() END,
+                    consecutive_failures = CASE
+                        WHEN %s THEN consecutive_failures
+                        ELSE 0
+                    END
+                WHERE tenant_id = %s
+                  AND installation_id = %s
+                  AND object_type = %s
+                """,
+                (
+                    cursor_json,
+                    has_more,
+                    has_more,
+                    has_more,
+                    self.tenant_id,
+                    run["installation_id"],
+                    run["object_type"],
+                ),
+            )
+        else:
+            self.conn.execute(
+                """
+                UPDATE connector_sync_state
+                SET status = CASE WHEN %s THEN 'running' ELSE 'idle' END,
+                    last_synced_at = CASE WHEN %s THEN last_synced_at ELSE now() END,
+                    consecutive_failures = CASE
+                           WHEN %s THEN consecutive_failures
+                        ELSE 0
+                    END
+                WHERE tenant_id = %s
+                  AND installation_id = %s
+                  AND object_type = %s
+                """,
+                (
+                    has_more,
+                    has_more,
+                    has_more,
+                    self.tenant_id,
+                    run["installation_id"],
+                    run["object_type"],
+                ),
+            )
+
+        return updated_run
+
+    def fail_run(
+        self,
+        run_id: UUID,
+        error_code: str,
+        error_message: str,
+    ) -> Row:
+        """Mark a run as failed and schedule exponential backoff."""
+        run = self.conn.execute(
+            """
+            UPDATE connector_sync_runs
+            SET status = 'failed',
+                error_code = %s,
+                error_message = %s,
+                finished_at = now()
+            WHERE tenant_id = %s
+            AND id = %s
+            AND status = 'running'
+            RETURNING *
+            """,
+            (error_code, error_message, self.tenant_id, run_id),
+        ).fetchone()
+
+        if run is None:
+            raise ValueError(f"Running sync run {run_id} does not exist")
+
+        self.conn.execute(
+            """
+            UPDATE connector_sync_state
+            SET status = 'backoff',
+                consecutive_failures = consecutive_failures + 1,
+                backoff_until = now() + (
+                    LEAST(
+                        3600,
+                        30 * POWER(
+                            2,
+                            LEAST(consecutive_failures, 7)
+                        )
+                    ) * INTERVAL '1 second'
+                ),
+                last_error_code = %s,
+                last_error_message = %s
+            WHERE tenant_id = %s
+            AND installation_id = %s
+            AND object_type = %s
+            """,
+            (
+                error_code,
+                error_message,
+                self.tenant_id,
+                run["installation_id"],
+                run["object_type"],
+            ),
+        )
+
+        return run
+
+
+class ConnectorWebhookEventRepo(_Repo):
+    """Manage durable, tenant-scoped connector webhook events."""
+
+    def register_event(
+        self,
+        installation_id: UUID,
+        event_key: str,
+        payload: dict[str, Any],
+        event_type: str | None = None,
+        object_type: str | None = None,
+        external_id: str | None = None,
+    ) -> Row | None:
+        """Persist an event once; return None for duplicate deliveries."""
+        if not isinstance(event_key, str) or not event_key.strip():
+            raise ValueError("Webhook event key must be a non-empty string")
+
+        inserted = self.conn.execute(
+            """
+            INSERT INTO connector_webhook_events (
+                tenant_id,
+                installation_id,
+                event_key,
+                event_type,
+                object_type,
+                external_id,
+                payload
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (
+                tenant_id,
+                installation_id,
+                event_key
+            ) DO NOTHING
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                installation_id,
+                event_key,
+                event_type,
+                object_type,
+                external_id,
+                Jsonb(payload),
+            ),
+        ).fetchone()
+
+        return inserted
+
+    def get(self, event_id: UUID) -> Row | None:
+        """Retrieve one webhook event."""
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM connector_webhook_events
+            WHERE tenant_id = %s
+              AND id = %s
+            """,
+            (self.tenant_id, event_id),
+        ).fetchone()
+
+    def claim_next(
+        self,
+        installation_id: UUID,
+    ) -> Row | None:
+        """Atomically claim the next eligible event."""
+        return self.conn.execute(
+            """
+            WITH candidate AS (
+                SELECT id
+                FROM connector_webhook_events
+                WHERE tenant_id = %s
+                  AND installation_id = %s
+                  AND status IN ('pending', 'failed')
+                  AND next_attempt_at <= now()
+                ORDER BY received_at, id
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
+            )
+            UPDATE connector_webhook_events AS event
+            SET status = 'processing',
+                attempts = event.attempts + 1,
+                processing_started_at = now(),
+                last_error = NULL
+            FROM candidate
+            WHERE event.tenant_id = %s
+              AND event.id = candidate.id
+            RETURNING event.*
+            """,
+            (
+                self.tenant_id,
+                installation_id,
+                self.tenant_id,
+            ),
+        ).fetchone()
+
+    def mark_processed(self, event_id: UUID) -> Row:
+        """Mark a claimed event as successfully processed."""
+        row = self.conn.execute(
+            """
+            UPDATE connector_webhook_events
+            SET status = 'processed',
+                processed_at = now(),
+                processing_started_at = NULL,
+                last_error = NULL
+            WHERE tenant_id = %s
+              AND id = %s
+              AND status = 'processing'
+            RETURNING *
+            """,
+            (self.tenant_id, event_id),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"Processing webhook event {event_id} does not exist")
+
+        return row
+
+    def mark_failed(
+        self,
+        event_id: UUID,
+        error_message: str,
+        retry_delay_seconds: int = 30,
+    ) -> Row:
+        """Record a processing failure and schedule its next attempt."""
+        if not isinstance(error_message, str) or not error_message.strip():
+            raise ValueError("Error message must be a non-empty string")
+
+        if retry_delay_seconds < 0:
+            raise ValueError("Retry delay cannot be negative")
+
+        row = self.conn.execute(
+            """
+            UPDATE connector_webhook_events
+            SET status = 'failed',
+                processing_started_at = NULL,
+                last_error = %s,
+                next_attempt_at = now() + (
+                    %s * INTERVAL '1 second'
+                )
+            WHERE tenant_id = %s
+              AND id = %s
+              AND status = 'processing'
+            RETURNING *
+            """,
+            (
+                error_message,
+                retry_delay_seconds,
+                self.tenant_id,
+                event_id,
+            ),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"Processing webhook event {event_id} does not exist")
+
+        return row
+
+    def recover_stale(
+        self,
+        stale_after_seconds: int = 300,
+    ) -> int:
+        """Return abandoned processing events to the retry queue."""
+        if stale_after_seconds <= 0:
+            raise ValueError("Stale timeout must be positive")
+
+        result = self.conn.execute(
+            """
+            UPDATE connector_webhook_events
+            SET status = 'failed',
+                processing_started_at = NULL,
+                last_error = 'Processing lease expired',
+                next_attempt_at = now()
+            WHERE tenant_id = %s
+              AND status = 'processing'
+              AND processing_started_at <
+                  now() - (%s * INTERVAL '1 second')
+            """,
+            (self.tenant_id, stale_after_seconds),
+        )
+
+        return result.rowcount
