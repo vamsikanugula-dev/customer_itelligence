@@ -1,14 +1,17 @@
 """Coordinates raw object storage and database registration."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
+
+import psycopg
 
 from .repos import RawItemRepo, Row
 from .storage import S3RawStore
 
 
 def ingest_raw_item(
-    conn,
+    conn: psycopg.Connection[dict[str, Any]],
     tenant_id: UUID,
     store: S3RawStore,
     source_type: str,

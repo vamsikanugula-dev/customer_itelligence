@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -13,7 +14,11 @@ from psycopg_pool import ConnectionPool
 
 
 class Database:
-    def __init__(self, url: str | None = None, **pool_kwargs) -> None:
+    def __init__(
+        self,
+        url: str | None = None,
+        **pool_kwargs: Any,
+    ) -> None:
         # DATABASE_URL must be the app_user role (NOBYPASSRLS), never the owner.
         self.pool = ConnectionPool(
             url or os.environ["DATABASE_URL"],
@@ -27,7 +32,10 @@ class Database:
 
 
 @contextmanager
-def tenant_tx(db: Database, tenant_id: UUID | str) -> Iterator[psycopg.Connection]:
+def tenant_tx(
+    db: Database,
+    tenant_id: UUID | str,
+) -> Iterator[psycopg.Connection[dict[str, Any]]]:
     """One transaction with app.tenant_id set LOCALLY (is_local=true).
 
     Local scope means the setting is discarded at commit/rollback, so a pooled

@@ -2,12 +2,13 @@ import hashlib
 import os
 import re
 from datetime import UTC, datetime
+from typing import cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
-import boto3
-from botocore.config import Config
-from botocore.exceptions import ClientError
+import boto3  # type: ignore[import-untyped]
+from botocore.config import Config  # type: ignore[import-untyped]
+from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 
 class S3RawStore:
@@ -16,7 +17,7 @@ class S3RawStore:
 
         self.client = boto3.client(
             "s3",
-            endpoint_url=(f"http://localhost:{os.getenv('MINIO_API_PORT', '9000')}"),
+            endpoint_url=f"http://localhost:{os.getenv('MINIO_API_PORT', '9000')}",
             aws_access_key_id=os.environ["MINIO_ROOT_USER"],
             aws_secret_access_key=os.environ["MINIO_ROOT_PASSWORD"],
             region_name="us-east-1",
@@ -101,7 +102,7 @@ class S3RawStore:
             Key=key,
         )
 
-        content = response["Body"].read()
+        content = cast(bytes, response["Body"].read())
 
         if not content:
             raise ValueError("Stored raw content is empty")

@@ -10,6 +10,7 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.12"
 strict = true
 warn_unused_configs = true
+mypy_path = "packages/memory/src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages/memory/tests"]

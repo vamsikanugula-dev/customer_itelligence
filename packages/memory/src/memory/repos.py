@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import builtins
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -14,10 +16,27 @@ from psycopg.types.range import Range
 Row = dict[str, Any]
 
 
+class _UnsetType:
+    __slots__ = ()
+
+
+_UNSET = _UnsetType()
+
+
 class _Repo:
-    def __init__(self, conn: psycopg.Connection, tenant_id: UUID | str) -> None:
+    def __init__(
+        self,
+        conn: psycopg.Connection[dict[str, Any]],
+        tenant_id: UUID | str,
+    ) -> None:
         self.conn = conn
         self.tenant_id = str(tenant_id)
+
+    @staticmethod
+    def _required_row(row: Row | None) -> Row:
+        if row is None:
+            raise RuntimeError("Database operation returned no row")
+        return row
 
 
 class AccountRepo(_Repo):
@@ -26,32 +45,37 @@ class AccountRepo(_Repo):
         crm_id: str,
         name: str,
         domain: str | None = None,
-        segment_attrs: dict | None = None,
+        segment_attrs: dict[str, Any] | None = None,
     ) -> Row:
         """Create or update an account using its stable CRM ID."""
-        return self.conn.execute(
-            """
-            INSERT INTO accounts (
-                tenant_id, crm_id, name, domain, segment_attrs
-            )
-            VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT (tenant_id, crm_id)
-            DO UPDATE SET
-                name = EXCLUDED.name,
-                domain = EXCLUDED.domain,
-                segment_attrs = EXCLUDED.segment_attrs,
-                archived_at = NULL,
-                updated_at = now()
-            RETURNING *
-            """,
-            (
-                self.tenant_id,
-                crm_id,
-                name,
-                domain,
-                Jsonb(segment_attrs or {}),
-            ),
-        ).fetchone()
+        normalized_domain = (
+            domain.strip().casefold() or None if domain is not None else None
+        )
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO accounts (
+                    tenant_id, crm_id, name, domain, segment_attrs
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, crm_id)
+                DO UPDATE SET
+                    name = EXCLUDED.name,
+                    domain = EXCLUDED.domain,
+                    segment_attrs = EXCLUDED.segment_attrs,
+                    archived_at = NULL,
+                    updated_at = now()
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    crm_id,
+                    name,
+                    normalized_domain,
+                    Jsonb(segment_attrs or {}),
+                ),
+            ).fetchone()
+        )
 
     def archive_by_crm_id(self, crm_id: str) -> Row | None:
         """Soft-delete an account archived in the CRM."""
@@ -68,12 +92,38 @@ class AccountRepo(_Repo):
 
     def get(self, account_id: UUID) -> Row | None:
         return self.conn.execute(
-            "SELECT * FROM accounts WHERE id = %s", (account_id,)
+            """
+            SELECT *
+            FROM accounts
+            WHERE tenant_id = %s AND id = %s AND archived_at IS NULL
+            """,
+            (self.tenant_id, account_id),
         ).fetchone()
 
     def list(self, limit: int = 100) -> list[Row]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+
         return self.conn.execute(
-            "SELECT * FROM accounts ORDER BY created_at LIMIT %s", (limit,)
+            """
+            SELECT *
+            FROM accounts
+            WHERE tenant_id = %s AND archived_at IS NULL
+            ORDER BY created_at
+            LIMIT %s
+            """,
+            (self.tenant_id, limit),
+        ).fetchall()
+
+    def list_all(self) -> builtins.list[Row]:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM accounts
+            WHERE tenant_id = %s AND archived_at IS NULL
+            ORDER BY created_at
+            """,
+            (self.tenant_id,),
         ).fetchall()
 
     def add_alias(
@@ -84,20 +134,62 @@ class AccountRepo(_Repo):
         confidence: float,
         source: str,
     ) -> Row:
-        return self.conn.execute(
-            """INSERT INTO account_aliases
-               (tenant_id, account_id, alias_type, alias_value, confidence, source)
-               VALUES (%s,%s,%s,%s,%s,%s) RETURNING *""",
-            (self.tenant_id, account_id, alias_type, alias_value, confidence, source),
-        ).fetchone()
+        """Create a validated, versioned account alias."""
+        normalized_type = alias_type.strip()
+        normalized_value = alias_value.strip()
+        normalized_source = source.strip()
 
-    def find_by_alias(self, alias_type: str, alias_value: str) -> list[Row]:
+        if not normalized_type:
+            raise ValueError("alias_type must not be empty")
+        if not normalized_value:
+            raise ValueError("alias_value must not be empty")
+        if not normalized_source:
+            raise ValueError("source must not be empty")
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO account_aliases (
+                    tenant_id, account_id, alias_type, alias_value,
+                    confidence, source
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    account_id,
+                    normalized_type,
+                    normalized_value,
+                    confidence,
+                    normalized_source,
+                ),
+            ).fetchone()
+        )
+
+    def find_by_alias(self, alias_type: str, alias_value: str) -> builtins.list[Row]:
+        normalized_type = alias_type.strip()
+        normalized_value = alias_value.strip()
+
+        if not normalized_type or not normalized_value:
+            return []
+
         return self.conn.execute(
-            """SELECT a.*, al.confidence FROM account_aliases al
-               JOIN accounts a ON a.tenant_id = al.tenant_id AND a.id = al.account_id
-               WHERE al.alias_type = %s AND al.alias_value = %s
-                 AND al.valid_to IS NULL""",
-            (alias_type, alias_value),
+            """
+            SELECT a.*, al.confidence
+            FROM account_aliases al
+            JOIN accounts a
+              ON a.tenant_id = al.tenant_id
+             AND a.id = al.account_id
+            WHERE al.tenant_id = %s
+              AND trim(al.alias_type) = %s
+              AND trim(al.alias_value) = %s
+              AND al.valid_to IS NULL
+              AND a.archived_at IS NULL
+            """,
+            (self.tenant_id, normalized_type, normalized_value),
         ).fetchall()
 
     def get_by_crm_id(self, crm_id: str) -> Row | None:
@@ -110,6 +202,25 @@ class AccountRepo(_Repo):
             (self.tenant_id, crm_id),
         ).fetchone()
 
+    def find_by_domain(self, domain: str) -> builtins.list[Row]:
+        """Find active accounts by exact, normalized corporate domain."""
+        normalized_domain = domain.strip().casefold()
+
+        if not normalized_domain:
+            return []
+
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM accounts
+            WHERE tenant_id = %s
+              AND lower(trim(domain)) = %s
+              AND archived_at IS NULL
+            ORDER BY created_at
+            """,
+            (self.tenant_id, normalized_domain),
+        ).fetchall()
+
 
 class PersonRepo(_Repo):
     def create(
@@ -119,15 +230,141 @@ class PersonRepo(_Repo):
         email: str | None,
         role: str | None = None,
     ) -> Row:
+        normalized_email: str | None = None
+        if email is not None:
+            normalized_email = email.strip().casefold() or None
+        if normalized_email is not None:
+            self._lock_normalized_email(normalized_email)
+            existing = self._find_by_normalized_email(normalized_email)
+            if existing is not None:
+                raise ValueError("Person with this email already exists")
+        return self._required_row(
+            self.conn.execute(
+                """INSERT INTO persons (tenant_id, account_id, name, email, role)
+                   VALUES (%s,%s,%s,%s,%s) RETURNING *""",
+                (self.tenant_id, account_id, name, normalized_email, role),
+            ).fetchone()
+        )
+
+    def _lock_normalized_email(self, normalized_email: str) -> None:
+        self.conn.execute(
+            """
+            SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))
+            """,
+            (f"person-email:{self.tenant_id}:{normalized_email}",),
+        )
+
+    def _find_by_normalized_email(self, normalized_email: str) -> Row | None:
         return self.conn.execute(
-            """INSERT INTO persons (tenant_id, account_id, name, email, role)
-               VALUES (%s,%s,%s,%s,%s) RETURNING *""",
-            (self.tenant_id, account_id, name, email, role),
+            """
+            SELECT *
+            FROM persons
+            WHERE tenant_id = %s
+              AND lower(trim(email)) = %s
+            ORDER BY archived_at NULLS FIRST, created_at
+            LIMIT 1
+            """,
+            (self.tenant_id, normalized_email),
         ).fetchone()
 
     def find_by_email(self, email: str) -> list[Row]:
+        normalized_email = email.strip().casefold()
+        if not normalized_email:
+            return []
+
         return self.conn.execute(
-            "SELECT * FROM persons WHERE email = %s", (email,)
+            """
+            SELECT *
+            FROM persons
+            WHERE tenant_id = %s
+              AND lower(trim(email)) = %s
+              AND archived_at IS NULL
+            """,
+            (self.tenant_id, normalized_email),
+        ).fetchall()
+
+    def list(self, limit: int = 100) -> list[Row]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM persons
+            WHERE tenant_id = %s AND archived_at IS NULL
+            ORDER BY created_at
+            LIMIT %s
+            """,
+            (self.tenant_id, limit),
+        ).fetchall()
+
+    def list_all(self) -> builtins.list[Row]:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM persons
+            WHERE tenant_id = %s AND archived_at IS NULL
+            ORDER BY created_at
+            """,
+            (self.tenant_id,),
+        ).fetchall()
+
+    def add_alias(
+        self,
+        person_id: UUID,
+        alias_type: str,
+        alias_value: str,
+        confidence: float,
+        source: str,
+    ) -> Row:
+        normalized_type = alias_type.strip()
+        normalized_value = alias_value.strip()
+        normalized_source = source.strip()
+        if not normalized_type:
+            raise ValueError("alias_type must not be empty")
+        if not normalized_value:
+            raise ValueError("alias_value must not be empty")
+        if not normalized_source:
+            raise ValueError("source must not be empty")
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO person_aliases (
+                    tenant_id, person_id, alias_type, alias_value,
+                    confidence, source
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    person_id,
+                    normalized_type,
+                    normalized_value,
+                    confidence,
+                    normalized_source,
+                ),
+            ).fetchone()
+        )
+
+    def find_by_alias(self, alias_type: str, alias_value: str) -> builtins.list[Row]:
+        return self.conn.execute(
+            """
+            SELECT p.*, pa.confidence
+            FROM person_aliases pa
+            JOIN persons p
+              ON p.tenant_id = pa.tenant_id
+             AND p.id = pa.person_id
+            WHERE pa.tenant_id = %s
+              AND trim(pa.alias_type) = %s
+              AND trim(pa.alias_value) = %s
+              AND pa.valid_to IS NULL
+              AND p.archived_at IS NULL
+            """,
+            (self.tenant_id, alias_type.strip(), alias_value.strip()),
         ).fetchall()
 
     def upsert_by_email(
@@ -138,17 +375,26 @@ class PersonRepo(_Repo):
         role: str | None = None,
     ) -> Row:
         """Create a person or return the existing person for this tenant/email."""
-        return self.conn.execute(
-            """
-            INSERT INTO persons (tenant_id, account_id, name, email, role)
-            VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT (tenant_id, email)
-            WHERE email IS NOT NULL
-            DO UPDATE SET email = EXCLUDED.email
-            RETURNING *
-            """,
-            (self.tenant_id, account_id, name, email, role),
-        ).fetchone()
+        normalized_email = email.strip().casefold()
+        with self.conn.transaction():
+            self._lock_normalized_email(normalized_email)
+            existing = self._find_by_normalized_email(normalized_email)
+            if existing is not None:
+                return existing
+
+            return self._required_row(
+                self.conn.execute(
+                    """
+                    INSERT INTO persons (tenant_id, account_id, name, email, role)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, email)
+                    WHERE email IS NOT NULL
+                    DO UPDATE SET email = EXCLUDED.email
+                    RETURNING *
+                    """,
+                    (self.tenant_id, account_id, name, normalized_email, role),
+                ).fetchone()
+            )
 
     def upsert_by_crm_id(
         self,
@@ -159,25 +405,42 @@ class PersonRepo(_Repo):
         role: str | None = None,
     ) -> Row:
         """Create or update a person using the CRM's stable external ID."""
-        return self.conn.execute(
-            """
-            INSERT INTO persons (
-                tenant_id, crm_id, account_id, name, email, role
-            )
-            VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (tenant_id, crm_id)
-            WHERE crm_id IS NOT NULL
-            DO UPDATE SET
-                account_id = EXCLUDED.account_id,
-                name = EXCLUDED.name,
-                email = EXCLUDED.email,
-                role = EXCLUDED.role,
-                archived_at = NULL,
-                updated_at = now()
-            RETURNING *
-            """,
-            (self.tenant_id, crm_id, account_id, name, email, role),
-        ).fetchone()
+        normalized_email: str | None = None
+        if email is not None:
+            normalized_email = email.strip().casefold() or None
+        if normalized_email is not None:
+            self._lock_normalized_email(normalized_email)
+            existing = self._find_by_normalized_email(normalized_email)
+            if existing is not None and existing["crm_id"] != crm_id:
+                raise ValueError("Person with this email already exists")
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO persons (
+                    tenant_id, crm_id, account_id, name, email, role
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, crm_id)
+                WHERE crm_id IS NOT NULL
+                DO UPDATE SET
+                    account_id = EXCLUDED.account_id,
+                    name = EXCLUDED.name,
+                    email = EXCLUDED.email,
+                    role = EXCLUDED.role,
+                    archived_at = NULL,
+                    updated_at = now()
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    crm_id,
+                    account_id,
+                    name,
+                    normalized_email,
+                    role,
+                ),
+            ).fetchone()
+        )
 
     def archive_by_crm_id(self, crm_id: str) -> Row | None:
         """Soft-delete a person archived in the CRM."""
@@ -216,57 +479,59 @@ class DealRepo(_Repo):
         amount: Decimal | None = None,
         currency: str | None = None,
         close_date: date | None = None,
-        properties: dict | None = None,
+        properties: dict[str, Any] | None = None,
         archived: bool = False,
     ) -> Row:
         """Create or update a deal using its stable CRM ID."""
-        return self.conn.execute(
-            """
-            INSERT INTO deals (
-                tenant_id,
-                crm_id,
-                account_id,
-                name,
-                stage,
-                pipeline,
-                amount,
-                currency,
-                close_date,
-                properties,
-                archived_at
-            )
-            VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                CASE WHEN %s THEN now() ELSE NULL END
-            )
-            ON CONFLICT (tenant_id, crm_id)
-            DO UPDATE SET
-                account_id = EXCLUDED.account_id,
-                name = EXCLUDED.name,
-                stage = EXCLUDED.stage,
-                pipeline = EXCLUDED.pipeline,
-                amount = EXCLUDED.amount,
-                currency = EXCLUDED.currency,
-                close_date = EXCLUDED.close_date,
-                properties = EXCLUDED.properties,
-                archived_at = EXCLUDED.archived_at,
-                updated_at = now()
-            RETURNING *
-            """,
-            (
-                self.tenant_id,
-                crm_id,
-                account_id,
-                name,
-                stage,
-                pipeline,
-                amount,
-                currency,
-                close_date,
-                Jsonb(properties or {}),
-                archived,
-            ),
-        ).fetchone()
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO deals (
+                    tenant_id,
+                    crm_id,
+                    account_id,
+                    name,
+                    stage,
+                    pipeline,
+                    amount,
+                    currency,
+                    close_date,
+                    properties,
+                    archived_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    CASE WHEN %s THEN now() ELSE NULL END
+                )
+                ON CONFLICT (tenant_id, crm_id)
+                DO UPDATE SET
+                    account_id = EXCLUDED.account_id,
+                    name = EXCLUDED.name,
+                    stage = EXCLUDED.stage,
+                    pipeline = EXCLUDED.pipeline,
+                    amount = EXCLUDED.amount,
+                    currency = EXCLUDED.currency,
+                    close_date = EXCLUDED.close_date,
+                    properties = EXCLUDED.properties,
+                    archived_at = EXCLUDED.archived_at,
+                    updated_at = now()
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    crm_id,
+                    account_id,
+                    name,
+                    stage,
+                    pipeline,
+                    amount,
+                    currency,
+                    close_date,
+                    Jsonb(properties or {}),
+                    archived,
+                ),
+            ).fetchone()
+        )
 
     def archive_by_crm_id(self, crm_id: str) -> Row | None:
         """Soft-delete a deal that was archived in the CRM."""
@@ -312,7 +577,7 @@ class RawItemRepo(_Repo):
         source_id: str,
         content_hash: str,
         s3_uri: str,
-        occurred_at,
+        occurred_at: datetime,
     ) -> tuple[Row, bool]:
         """Idempotent. Same (source, id, hash) returns the same row."""
 
@@ -489,7 +754,7 @@ class EvidenceRepo(_Repo):
         *,
         raw_item_id: UUID,
         source_type: str,
-        occurred_at,
+        occurred_at: datetime,
         quote: str,
         quote_span: tuple[int, int],
         extraction_version: str,
@@ -674,13 +939,11 @@ class TenantConcurrencyRepo(_Repo):
         if lease_seconds < 1:
             raise ValueError("lease_seconds must be at least 1")
 
-        # Serialize admission decisions for this tenant only.
         self.conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (self.tenant_id,),
         )
 
-        # Remove abandoned leases before checking capacity.
         self.conn.execute(
             """
             DELETE FROM tenant_concurrency_leases
@@ -690,7 +953,6 @@ class TenantConcurrencyRepo(_Repo):
             (self.tenant_id,),
         )
 
-        # Activity retries must not consume another slot.
         existing = self.conn.execute(
             """
             UPDATE tenant_concurrency_leases
@@ -711,7 +973,7 @@ class TenantConcurrencyRepo(_Repo):
         if existing is not None:
             return True
 
-        active = self.conn.execute(
+        active_row = self.conn.execute(
             """
             SELECT count(*) AS total
             FROM tenant_concurrency_leases
@@ -719,7 +981,12 @@ class TenantConcurrencyRepo(_Repo):
               AND expires_at > now()
             """,
             (self.tenant_id,),
-        ).fetchone()["total"]
+        ).fetchone()
+
+        if active_row is None:
+            raise RuntimeError("Failed to count active concurrency leases")
+
+        active = active_row["total"]
 
         if active >= max_concurrency:
             return False
@@ -810,7 +1077,10 @@ class TenantConcurrencyRepo(_Repo):
             (self.tenant_id,),
         ).fetchone()
 
-        return row["total"]
+        if row is None:
+            raise RuntimeError("Failed to count active concurrency leases")
+
+        return int(row["total"])
 
 
 class ProcessedResultRepo(_Repo):
@@ -927,30 +1197,32 @@ class ConnectorInstallationRepo(_Repo):
         config: dict[str, Any] | None = None,
     ) -> Row:
         """Register a CRM connector installation."""
-        return self.conn.execute(
-            """
-            INSERT INTO connector_installations (
-                tenant_id,
-                provider,
-                external_account_id,
-                display_name,
-                credential_ref,
-                webhook_secret_ref,
-                config
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            RETURNING *
-            """,
-            (
-                self.tenant_id,
-                provider,
-                external_account_id,
-                display_name,
-                credential_ref,
-                webhook_secret_ref,
-                Jsonb(config or {}),
-            ),
-        ).fetchone()
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO connector_installations (
+                    tenant_id,
+                    provider,
+                    external_account_id,
+                    display_name,
+                    credential_ref,
+                    webhook_secret_ref,
+                    config
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    provider,
+                    external_account_id,
+                    display_name,
+                    credential_ref,
+                    webhook_secret_ref,
+                    Jsonb(config or {}),
+                ),
+            ).fetchone()
+        )
 
     def get(self, installation_id: UUID) -> Row | None:
         """Get an installation by its ID."""
@@ -1154,12 +1426,15 @@ class ConnectorSyncRepo(_Repo):
             SELECT *
             FROM connector_sync_state
             WHERE tenant_id = %s
-            AND installation_id = %s
-            AND object_type = %s
+              AND installation_id = %s
+              AND object_type = %s
             FOR UPDATE
             """,
             (self.tenant_id, installation_id, object_type),
         ).fetchone()
+
+        if state is None:
+            raise RuntimeError("Connector sync state was not created")
 
         if state["status"] == "running":
             raise ValueError(f"A sync is already running for {object_type}")
@@ -1173,28 +1448,30 @@ class ConnectorSyncRepo(_Repo):
                     f"{backoff_until.isoformat()}"
                 )
 
-        run = self.conn.execute(
-            """
-            INSERT INTO connector_sync_runs (
-                tenant_id,
-                installation_id,
-                object_type,
-                sync_type,
-                status,
-                cursor_start,
-                started_at
-            )
-            VALUES (%s, %s, %s, %s, 'running', %s, now())
-            RETURNING *
-            """,
-            (
-                self.tenant_id,
-                installation_id,
-                object_type,
-                sync_type,
-                Jsonb(cursor_start) if cursor_start is not None else None,
-            ),
-        ).fetchone()
+        run = self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO connector_sync_runs (
+                    tenant_id,
+                    installation_id,
+                    object_type,
+                    sync_type,
+                    status,
+                    cursor_start,
+                    started_at
+                )
+                VALUES (%s, %s, %s, %s, 'running', %s, now())
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    installation_id,
+                    object_type,
+                    sync_type,
+                    Jsonb(cursor_start) if cursor_start is not None else None,
+                ),
+            ).fetchone()
+        )
 
         self.conn.execute(
             """
@@ -1204,8 +1481,8 @@ class ConnectorSyncRepo(_Repo):
                 last_error_code = NULL,
                 last_error_message = NULL
             WHERE tenant_id = %s
-            AND installation_id = %s
-            AND object_type = %s
+              AND installation_id = %s
+              AND object_type = %s
             """,
             (self.tenant_id, installation_id, object_type),
         )
@@ -1256,32 +1533,34 @@ class ConnectorSyncRepo(_Repo):
 
         cursor_json = Jsonb(next_cursor) if next_cursor is not None else None
 
-        updated_run = self.conn.execute(
-            """
-            UPDATE connector_sync_runs
-            SET cursor_end = COALESCE(%s, cursor_end),
-                records_fetched = records_fetched + %s,
-                records_created = records_created + %s,
-                records_updated = records_updated + %s,
-                records_archived = records_archived + %s,
-                status = CASE WHEN %s THEN 'running' ELSE 'succeeded' END,
-                finished_at = CASE WHEN %s THEN NULL ELSE now() END
-            WHERE tenant_id = %s
-              AND id = %s
-            RETURNING *
-            """,
-            (
-                cursor_json,
-                records_fetched,
-                records_created,
-                records_updated,
-                records_archived,
-                has_more,
-                has_more,
-                self.tenant_id,
-                run_id,
-            ),
-        ).fetchone()
+        updated_run = self._required_row(
+            self.conn.execute(
+                """
+                UPDATE connector_sync_runs
+                SET cursor_end = COALESCE(%s, cursor_end),
+                    records_fetched = records_fetched + %s,
+                    records_created = records_created + %s,
+                    records_updated = records_updated + %s,
+                    records_archived = records_archived + %s,
+                    status = CASE WHEN %s THEN 'running' ELSE 'succeeded' END,
+                    finished_at = CASE WHEN %s THEN NULL ELSE now() END
+                WHERE tenant_id = %s
+                  AND id = %s
+                RETURNING *
+                """,
+                (
+                    cursor_json,
+                    records_fetched,
+                    records_created,
+                    records_updated,
+                    records_archived,
+                    has_more,
+                    has_more,
+                    self.tenant_id,
+                    run_id,
+                ),
+            ).fetchone()
+        )
 
         if run["sync_type"] == "backfill":
             self.conn.execute(
@@ -1343,7 +1622,7 @@ class ConnectorSyncRepo(_Repo):
                 SET status = CASE WHEN %s THEN 'running' ELSE 'idle' END,
                     last_synced_at = CASE WHEN %s THEN last_synced_at ELSE now() END,
                     consecutive_failures = CASE
-                           WHEN %s THEN consecutive_failures
+                        WHEN %s THEN consecutive_failures
                         ELSE 0
                     END
                 WHERE tenant_id = %s
@@ -1377,8 +1656,8 @@ class ConnectorSyncRepo(_Repo):
                 error_message = %s,
                 finished_at = now()
             WHERE tenant_id = %s
-            AND id = %s
-            AND status = 'running'
+              AND id = %s
+              AND status = 'running'
             RETURNING *
             """,
             (error_code, error_message, self.tenant_id, run_id),
@@ -1404,8 +1683,8 @@ class ConnectorSyncRepo(_Repo):
                 last_error_code = %s,
                 last_error_message = %s
             WHERE tenant_id = %s
-            AND installation_id = %s
-            AND object_type = %s
+              AND installation_id = %s
+              AND object_type = %s
             """,
             (
                 error_code,
@@ -1600,3 +1879,430 @@ class ConnectorWebhookEventRepo(_Repo):
         )
 
         return result.rowcount
+
+
+class IdentityDecisionRepo(_Repo):
+    """Persist append-only identity resolution decisions."""
+
+    def record_decision(
+        self,
+        evidence_id: UUID,
+        entity_type: str,
+        method: str,
+        outcome: str,
+        confidence: float,
+        rationale: dict[str, Any],
+        resolver_version: str,
+        model: str | None = None,
+    ) -> Row:
+        """Record one identity resolution decision."""
+        if entity_type not in {"account", "person"}:
+            raise ValueError("Invalid entity_type")
+
+        if method not in {"deterministic", "fuzzy", "llm", "manual"}:
+            raise ValueError("Invalid resolution method")
+
+        if outcome not in {"linked", "review", "rejected"}:
+            raise ValueError("Invalid decision outcome")
+
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+
+        if not resolver_version.strip():
+            raise ValueError("resolver_version must not be empty")
+
+        if not isinstance(rationale, dict):
+            raise ValueError("rationale must be a dictionary")
+
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO identity_resolution_decisions (
+                    tenant_id,
+                    evidence_id,
+                    entity_type,
+                    method,
+                    outcome,
+                    confidence,
+                    rationale,
+                    model,
+                    resolver_version
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    evidence_id,
+                    entity_type,
+                    method,
+                    outcome,
+                    confidence,
+                    Jsonb(rationale),
+                    model,
+                    resolver_version.strip(),
+                ),
+            ).fetchone()
+        )
+
+
+class IdentityLinkRepo(_Repo):
+    """Manage versioned identity links without deleting history."""
+
+    def lock_evidence(self, evidence_id: UUID) -> None:
+        self.conn.execute(
+            """
+            SELECT pg_advisory_xact_lock(
+                hashtextextended(%s, 0)
+            )
+            """,
+            (f"{self.tenant_id}:{evidence_id}",),
+        )
+
+    def lock_evidence_ids(self, evidence_ids: Iterable[UUID]) -> None:
+        for evidence_id in sorted({str(item) for item in evidence_ids}):
+            self.conn.execute(
+                """
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(%s, 0)
+                )
+                """,
+                (f"{self.tenant_id}:{evidence_id}",),
+            )
+
+    def create_link(
+        self,
+        evidence_id: UUID,
+        decision_id: UUID,
+        confidence: float,
+        account_id: UUID | None = None,
+        person_id: UUID | None = None,
+    ) -> Row:
+        """Create a new version of an evidence-to-entity link."""
+        if (account_id is None) == (person_id is None):
+            raise ValueError("Exactly one of account_id or person_id must be provided")
+
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+
+        with self.conn.transaction():
+            self.lock_evidence(evidence_id)
+
+            current = self.conn.execute(
+                """
+                SELECT *
+                FROM identity_links
+                WHERE tenant_id = %s
+                AND evidence_id = %s
+                AND valid_to IS NULL
+                FOR UPDATE
+                """,
+                (self.tenant_id, evidence_id),
+            ).fetchone()
+
+            version = 1
+            valid_from: datetime | None = None
+
+            if current is not None:
+                version = int(current["version"]) + 1
+
+                closed = self._required_row(
+                    self.conn.execute(
+                        """
+                        UPDATE identity_links
+                        SET valid_to = GREATEST(
+                            clock_timestamp(),
+                            valid_from + INTERVAL '1 microsecond'
+                        )
+                        WHERE tenant_id = %s
+                        AND id = %s
+                        AND valid_to IS NULL
+                        RETURNING valid_to
+                        """,
+                        (self.tenant_id, current["id"]),
+                    ).fetchone()
+                )
+                valid_from = closed["valid_to"]
+
+            return self._required_row(
+                self.conn.execute(
+                    """
+                    INSERT INTO identity_links (
+                        tenant_id,
+                        evidence_id,
+                        account_id,
+                        person_id,
+                        decision_id,
+                        version,
+                        confidence,
+                        valid_from
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s, %s, %s,
+                        COALESCE(%s, now())
+                    )
+                    RETURNING *
+                    """,
+                    (
+                        self.tenant_id,
+                        evidence_id,
+                        account_id,
+                        person_id,
+                        decision_id,
+                        version,
+                        confidence,
+                        valid_from,
+                    ),
+                ).fetchone()
+            )
+
+    def get_current_by_evidence(self, evidence_id: UUID) -> Row | None:
+        """Return the current active link for an evidence item."""
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM identity_links
+            WHERE tenant_id = %s
+              AND evidence_id = %s
+              AND valid_to IS NULL
+            """,
+            (self.tenant_id, evidence_id),
+        ).fetchone()
+
+
+class IdentityReviewRepo(_Repo):
+    """Manage identity resolution cases requiring human review."""
+
+    def get_open_by_evidence(self, evidence_id: UUID) -> Row | None:
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM identity_review_queue
+            WHERE tenant_id = %s
+              AND evidence_id = %s
+              AND status IN ('pending', 'in_review')
+            ORDER BY created_at
+            LIMIT 1
+            """,
+            (self.tenant_id, evidence_id),
+        ).fetchone()
+
+    def create_review(
+        self,
+        evidence_id: UUID,
+        reason: str,
+        candidate_entities: list[dict[str, Any]],
+        decision_id: UUID | None = None,
+    ) -> Row:
+        """Create or refresh the open identity review case."""
+        if not reason.strip():
+            raise ValueError("reason must not be empty")
+
+        if not isinstance(candidate_entities, list):
+            raise ValueError("candidate_entities must be a list")
+
+        with self.conn.transaction():
+            self.conn.execute(
+                """
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(%s, 0)
+                )
+                """,
+                (f"identity-review:{self.tenant_id}:{evidence_id}",),
+            )
+            existing = self.get_open_by_evidence(evidence_id)
+
+            if existing is not None:
+                refreshed = self.conn.execute(
+                    """
+                    UPDATE identity_review_queue
+                    SET decision_id = COALESCE(%s, decision_id),
+                        reason = %s,
+                        candidate_entities = %s,
+                        updated_at = now()
+                    WHERE tenant_id = %s
+                      AND id = %s
+                      AND status IN ('pending', 'in_review')
+                    RETURNING *
+                    """,
+                    (
+                        decision_id,
+                        reason.strip(),
+                        Jsonb(candidate_entities),
+                        self.tenant_id,
+                        existing["id"],
+                    ),
+                ).fetchone()
+                if refreshed is not None:
+                    return refreshed
+
+            return self._required_row(
+                self.conn.execute(
+                    """
+                    INSERT INTO identity_review_queue (
+                        tenant_id,
+                        evidence_id,
+                        decision_id,
+                        reason,
+                        candidate_entities
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    RETURNING *
+                    """,
+                    (
+                        self.tenant_id,
+                        evidence_id,
+                        decision_id,
+                        reason.strip(),
+                        Jsonb(candidate_entities),
+                    ),
+                ).fetchone()
+            )
+
+    def get_pending(self, limit: int = 100) -> list[Row]:
+        """Return pending and in-review cases, oldest first."""
+        if limit <= 0:
+            raise ValueError("limit must be positive")
+
+        return self.conn.execute(
+            """
+            SELECT *
+            FROM identity_review_queue
+            WHERE tenant_id = %s
+              AND status IN ('pending', 'in_review')
+            ORDER BY created_at
+            LIMIT %s
+            """,
+            (self.tenant_id, limit),
+        ).fetchall()
+
+    def update_status(
+        self,
+        review_id: UUID,
+        status: str,
+        resolution: dict[str, Any] | None | _UnsetType = _UNSET,
+        assigned_to: UUID | None | _UnsetType = _UNSET,
+    ) -> Row:
+        """Update a review case, preserving fields that were not supplied."""
+        if status not in {
+            "pending",
+            "in_review",
+            "resolved",
+            "dismissed",
+        }:
+            raise ValueError("Invalid review status")
+
+        assignments = [
+            "status = %s",
+            "updated_at = now()",
+            "resolved_at = CASE "
+            "WHEN %s IN ('resolved', 'dismissed') THEN now() ELSE NULL END",
+        ]
+        values: list[Any] = [status, status]
+
+        if not isinstance(resolution, _UnsetType):
+            assignments.append("resolution = %s")
+            values.append(Jsonb(resolution) if resolution is not None else None)
+
+        if not isinstance(assigned_to, _UnsetType):
+            assignments.append("assigned_to = %s")
+            values.append(assigned_to)
+
+        values.extend((self.tenant_id, review_id))
+        return self._required_row(
+            self.conn.execute(
+                f"""
+                UPDATE identity_review_queue
+                SET {", ".join(assignments)}
+                WHERE tenant_id = %s
+                  AND id = %s
+                RETURNING *
+                """,
+                values,
+            ).fetchone()
+        )
+
+
+class IdentityMergeRepo(_Repo):
+    """Record auditable account and person merge/split operations."""
+
+    def record_event(
+        self,
+        entity_type: str,
+        operation: str,
+        reason: str,
+        source_account_id: UUID | None = None,
+        target_account_id: UUID | None = None,
+        source_person_id: UUID | None = None,
+        target_person_id: UUID | None = None,
+        performed_by: UUID | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> Row:
+        """Record one identity merge or split event."""
+        if entity_type not in {"account", "person"}:
+            raise ValueError("Invalid entity_type")
+
+        if operation not in {"merge", "split"}:
+            raise ValueError("Invalid operation")
+
+        if not reason.strip():
+            raise ValueError("reason must not be empty")
+
+        if entity_type == "account":
+            if source_account_id is None or source_person_id is not None:
+                raise ValueError("Account events require source_account_id only")
+
+            if target_person_id is not None:
+                raise ValueError("Account events cannot have target_person_id")
+
+            if operation == "merge" and target_account_id is None:
+                raise ValueError("Account merge requires target_account_id")
+
+            if target_account_id is not None and target_account_id == source_account_id:
+                raise ValueError("Source and target accounts must differ")
+
+        else:
+            if source_person_id is None or source_account_id is not None:
+                raise ValueError("Person events require source_person_id only")
+
+            if target_account_id is not None:
+                raise ValueError("Person events cannot have target_account_id")
+
+            if operation == "merge" and target_person_id is None:
+                raise ValueError("Person merge requires target_person_id")
+
+            if target_person_id is not None and target_person_id == source_person_id:
+                raise ValueError("Source and target persons must differ")
+
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO identity_merge_events (
+                    tenant_id,
+                    entity_type,
+                    operation,
+                    source_account_id,
+                    target_account_id,
+                    source_person_id,
+                    target_person_id,
+                    reason,
+                    metadata,
+                    performed_by
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    entity_type,
+                    operation,
+                    source_account_id,
+                    target_account_id,
+                    source_person_id,
+                    target_person_id,
+                    reason.strip(),
+                    Jsonb(metadata or {}),
+                    performed_by,
+                ),
+            ).fetchone()
+        )

@@ -24,6 +24,10 @@ TENANT_TABLES = [
     "connector_installations",
     "connector_sync_state",
     "connector_sync_runs",
+    "identity_resolution_decisions",
+    "identity_links",
+    "identity_review_queue",
+    "identity_merge_events",
 ]
 
 
@@ -177,6 +181,38 @@ def test_tenant_context_does_not_leak_across_pooled_transactions(app, two_tenant
     as_tenant(app, a["tenant"])
     app.commit()  # set_config(..., is_local=true) must be gone after commit
     assert app.execute("SELECT count(*) FROM accounts").fetchone()[0] == 0
+
+
+def test_identity_update_privileges_are_column_scoped(admin):
+    expected = {
+        "identity_links": {"valid_to"},
+        "identity_review_queue": {
+            "assigned_to",
+            "candidate_entities",
+            "decision_id",
+            "reason",
+            "resolution",
+            "resolved_at",
+            "status",
+            "updated_at",
+        },
+    }
+
+    for table, allowed in expected.items():
+        rows = admin.execute(
+            """
+            SELECT column_name,
+                   has_column_privilege(
+                       'app_user', %s, column_name, 'UPDATE'
+                   )
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = %s
+            """,
+            (table, table),
+        ).fetchall()
+        assert rows
+        granted = {name for name, can_update in rows if can_update}
+        assert granted == allowed
 
 
 def test_migrations_roll_back_and_reapply():
