@@ -223,16 +223,23 @@ class IdentityService:
     ) -> ResolutionPlan:
         evidence = conn.execute(
             """
-            SELECT id
-            FROM evidence
-            WHERE tenant_id = %s
-            AND id = %s
+            SELECT id FROM evidence
+            WHERE tenant_id = %s AND id = %s
+            UNION ALL
+            SELECT id FROM claims
+            WHERE tenant_id = %s AND id = %s
+            LIMIT 1
             """,
-            (inputs.tenant_id, inputs.evidence_id),
+            (
+                inputs.tenant_id,
+                inputs.evidence_id,
+                inputs.tenant_id,
+                inputs.evidence_id,
+            ),
         ).fetchone()
 
         if evidence is None:
-            raise ValueError("Evidence does not exist")
+            raise ValueError("Evidence or claim does not exist")
 
         if inputs.entity_type == "account":
             account_repo = AccountRepo(conn, inputs.tenant_id)
@@ -595,6 +602,36 @@ class IdentityService:
             if source["crm_id"] is not None and source["crm_id"] == target["crm_id"]:
                 raise ValueError("Source and target CRM IDs conflict")
 
+            # Capture affected record ids so the merge can be undone exactly.
+            deal_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM deals WHERE tenant_id = %s "
+                    "AND account_id = %s ORDER BY id",
+                    (tenant_id, source_account_id),
+                ).fetchall()
+            ]
+            person_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    """
+                    SELECT id FROM persons
+                    WHERE tenant_id = %s AND account_id = %s
+                      AND archived_at IS NULL
+                    ORDER BY id
+                    """,
+                    (tenant_id, source_account_id),
+                ).fetchall()
+            ]
+            signal_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM signals WHERE tenant_id = %s "
+                    "AND account_id = %s ORDER BY id",
+                    (tenant_id, source_account_id),
+                ).fetchall()
+            ]
+
             # Move deals to the surviving account.
             conn.execute(
                 """
@@ -631,6 +668,27 @@ class IdentityService:
                 (target_account_id, tenant_id, source_account_id),
             )
 
+            # Re-point claims through the controlled merge path so undo can
+            # restore them to the original account.
+            claim_ids = [
+                str(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM claims WHERE tenant_id = %s "
+                    "AND account_id = %s ORDER BY id",
+                    (tenant_id, source_account_id),
+                ).fetchall()
+            ]
+            conn.execute("SELECT set_config('app.merge_mode', 'on', true)")
+            conn.execute(
+                """
+                UPDATE claims
+                SET account_id = %s
+                WHERE tenant_id = %s
+                  AND account_id = %s
+                """,
+                (target_account_id, tenant_id, source_account_id),
+            )
+
             # Preserve alias history. Close each source alias and create
             # a new target alias unless the target already has that alias.
             aliases = conn.execute(
@@ -647,7 +705,10 @@ class IdentityService:
                 (tenant_id, source_account_id),
             ).fetchall()
 
+            source_alias_ids: list[str] = []
+            created_target_alias_ids: list[str] = []
             for alias in aliases:
+                source_alias_ids.append(str(alias["id"]))
                 conn.execute(
                     """
                     UPDATE account_aliases
@@ -684,7 +745,7 @@ class IdentityService:
                 if target_alias is not None:
                     continue
 
-                conn.execute(
+                inserted_alias = conn.execute(
                     """
                     INSERT INTO account_aliases (
                         tenant_id,
@@ -706,6 +767,7 @@ class IdentityService:
                               AND alias_value = %s
                         )
                     )
+                    RETURNING id
                     """,
                     (
                         tenant_id,
@@ -719,7 +781,9 @@ class IdentityService:
                         alias["alias_type"],
                         alias["alias_value"],
                     ),
-                )
+                ).fetchone()
+                if inserted_alias is not None:
+                    created_target_alias_ids.append(str(inserted_alias["id"]))
 
             # Version current identity links rather than rewriting history.
             # Match create_link(): advisory locks before row locks.
@@ -814,10 +878,311 @@ class IdentityService:
                     "target_crm_id": target["crm_id"],
                     "moved_alias_count": len(aliases),
                     "versioned_identity_link_count": len(current_links),
+                    "deal_ids": deal_ids,
+                    "person_ids": person_ids,
+                    "signal_ids": signal_ids,
+                    "claim_ids": claim_ids,
+                    "source_alias_ids": source_alias_ids,
+                    "created_target_alias_ids": created_target_alias_ids,
+                    "evidence_ids": [
+                        str(link["evidence_id"]) for link in current_links
+                    ],
                 },
             )
 
             return event
+
+    def undo_account_merge(
+        self,
+        tenant_id: UUID,
+        event_id: UUID,
+        reason: str = "undo merge",
+        performed_by: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Reverse a recorded account merge, restoring claims and links.
+
+        Idempotent: calling it again for an already reversed event returns
+        the existing reversal event.
+        """
+        normalized_reason = reason.strip() or "undo merge"
+        with tenant_tx(self.db, tenant_id) as conn:
+            event = conn.execute(
+                """
+                SELECT * FROM identity_merge_events
+                WHERE tenant_id = %s AND id = %s
+                FOR UPDATE
+                """,
+                (tenant_id, event_id),
+            ).fetchone()
+            if event is None:
+                raise ValueError("Merge event does not exist")
+            if event["operation"] != "merge" or event["entity_type"] != "account":
+                raise ValueError("Event is not an account merge")
+            if event["reversed_at"] is not None:
+                existing = conn.execute(
+                    """
+                    SELECT * FROM identity_merge_events
+                    WHERE tenant_id = %s
+                      AND metadata ->> 'reversal_of' = %s
+                    ORDER BY created_at LIMIT 1
+                    """,
+                    (tenant_id, str(event_id)),
+                ).fetchone()
+                if existing is not None:
+                    return existing
+                return event
+
+            source_id = event["source_account_id"]
+            target_id = event["target_account_id"]
+            metadata = dict(event["metadata"] or {})
+            required_metadata = (
+                "deal_ids",
+                "person_ids",
+                "signal_ids",
+                "claim_ids",
+                "source_alias_ids",
+                "created_target_alias_ids",
+                "evidence_ids",
+            )
+            for key in required_metadata:
+                value = metadata.get(key)
+                if not isinstance(value, list):
+                    raise ValueError(
+                        f"Merge event is missing restoration metadata: {key}"
+                    )
+            deal_ids = metadata["deal_ids"]
+            person_ids = metadata["person_ids"]
+            signal_ids = metadata["signal_ids"]
+            claim_ids = metadata["claim_ids"]
+            source_alias_ids = metadata["source_alias_ids"]
+            created_alias_ids = metadata["created_target_alias_ids"]
+            evidence_ids = [UUID(item) for item in metadata["evidence_ids"]]
+
+            # Lock both accounts in the same order as merge_accounts.
+            locked_accounts = conn.execute(
+                """
+                SELECT id FROM accounts
+                WHERE tenant_id = %s AND id IN (%s, %s)
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (tenant_id, source_id, target_id),
+            ).fetchall()
+            if {row["id"] for row in locked_accounts} != {source_id, target_id}:
+                raise ValueError("Source or target account does not exist")
+
+            # Restore only records that still belong to the merge target.
+            # Ownership changed by a later split stays with its new account.
+            restored_deal_count = 0
+            if deal_ids:
+                restored_deal_count = len(
+                    conn.execute(
+                        "UPDATE deals SET account_id = %s, updated_at = now() "
+                        "WHERE tenant_id = %s AND id = ANY(%s::uuid[]) "
+                        "AND account_id = %s RETURNING id",
+                        (source_id, tenant_id, deal_ids, target_id),
+                    ).fetchall()
+                )
+            restored_person_count = 0
+            if person_ids:
+                restored_person_count = len(
+                    conn.execute(
+                        "UPDATE persons SET account_id = %s, updated_at = now() "
+                        "WHERE tenant_id = %s AND id = ANY(%s::uuid[]) "
+                        "AND account_id = %s RETURNING id",
+                        (source_id, tenant_id, person_ids, target_id),
+                    ).fetchall()
+                )
+            restored_signal_count = 0
+            if signal_ids:
+                restored_signal_count = len(
+                    conn.execute(
+                        "UPDATE signals SET account_id = %s "
+                        "WHERE tenant_id = %s AND id = ANY(%s::uuid[]) "
+                        "AND account_id = %s RETURNING id",
+                        (source_id, tenant_id, signal_ids, target_id),
+                    ).fetchall()
+                )
+            restored_claim_count = 0
+            if claim_ids:
+                conn.execute("SELECT set_config('app.merge_mode', 'on', true)")
+                restored_claim_count = len(
+                    conn.execute(
+                        "UPDATE claims SET account_id = %s "
+                        "WHERE tenant_id = %s AND id = ANY(%s::uuid[]) "
+                        "AND account_id = %s RETURNING id",
+                        (source_id, tenant_id, claim_ids, target_id),
+                    ).fetchall()
+                )
+
+            # Keep closed alias history. Restore each source alias as a new
+            # active version instead of reopening the closed row.
+            restored_alias_count = 0
+            if source_alias_ids:
+                source_aliases = conn.execute(
+                    """
+                    SELECT id, alias_type, alias_value, confidence, source
+                    FROM account_aliases
+                    WHERE tenant_id = %s
+                      AND account_id = %s
+                      AND id = ANY(%s::uuid[])
+                    ORDER BY id
+                    """,
+                    (tenant_id, source_id, source_alias_ids),
+                ).fetchall()
+                for alias in source_aliases:
+                    active_alias = conn.execute(
+                        """
+                        SELECT id FROM account_aliases
+                        WHERE tenant_id = %s
+                          AND account_id = %s
+                          AND alias_type = %s
+                          AND alias_value = %s
+                          AND valid_to IS NULL
+                        LIMIT 1
+                        """,
+                        (
+                            tenant_id,
+                            source_id,
+                            alias["alias_type"],
+                            alias["alias_value"],
+                        ),
+                    ).fetchone()
+                    if active_alias is not None:
+                        continue
+                    inserted_alias = conn.execute(
+                        """
+                        INSERT INTO account_aliases (
+                            tenant_id,
+                            account_id,
+                            alias_type,
+                            alias_value,
+                            confidence,
+                            source,
+                            version
+                        )
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s,
+                            (
+                                SELECT COALESCE(MAX(version), 0) + 1
+                                FROM account_aliases
+                                WHERE tenant_id = %s
+                                  AND account_id = %s
+                                  AND alias_type = %s
+                                  AND alias_value = %s
+                            )
+                        )
+                        RETURNING id
+                        """,
+                        (
+                            tenant_id,
+                            source_id,
+                            alias["alias_type"],
+                            alias["alias_value"],
+                            alias["confidence"],
+                            alias["source"],
+                            tenant_id,
+                            source_id,
+                            alias["alias_type"],
+                            alias["alias_value"],
+                        ),
+                    ).fetchone()
+                    if inserted_alias is not None:
+                        restored_alias_count += 1
+            if created_alias_ids:
+                conn.execute(
+                    """
+                    UPDATE account_aliases
+                    SET valid_to = GREATEST(
+                        clock_timestamp(),
+                        valid_from + INTERVAL '1 microsecond'
+                    )
+                    WHERE tenant_id = %s
+                      AND account_id = %s
+                      AND id = ANY(%s::uuid[])
+                      AND valid_to IS NULL
+                    """,
+                    (tenant_id, target_id, created_alias_ids),
+                )
+
+            if source_id is not None:
+                conn.execute(
+                    "UPDATE accounts SET archived_at = NULL, updated_at = now() "
+                    "WHERE tenant_id = %s AND id = %s",
+                    (tenant_id, source_id),
+                )
+
+            link_repo = IdentityLinkRepo(conn, tenant_id)
+            restored_identity_link_count = 0
+            if evidence_ids:
+                link_repo.lock_evidence_ids(evidence_ids)
+                decision_repo = IdentityDecisionRepo(conn, tenant_id)
+                for evidence_id in sorted(evidence_ids, key=str):
+                    current = link_repo.get_current_by_evidence(evidence_id)
+                    if current is None or current["account_id"] != target_id:
+                        continue
+                    decision = decision_repo.record_decision(
+                        evidence_id=evidence_id,
+                        entity_type="account",
+                        method="manual",
+                        outcome="linked",
+                        confidence=float(current["confidence"]),
+                        rationale={
+                            "operation": "account_merge_undo",
+                            "reason": normalized_reason,
+                            "reversal_of": str(event_id),
+                        },
+                        resolver_version="identity-merge-v1",
+                    )
+                    link_repo.create_link(
+                        evidence_id=evidence_id,
+                        decision_id=decision["id"],
+                        confidence=float(current["confidence"]),
+                        account_id=source_id,
+                    )
+                    restored_identity_link_count += 1
+
+            reversal = IdentityMergeRepo(conn, tenant_id).record_event(
+                entity_type="account",
+                operation="split",
+                source_account_id=source_id,
+                target_account_id=None,
+                reason=normalized_reason,
+                performed_by=performed_by,
+                metadata={
+                    "reversal_of": str(event_id),
+                    "restored_deal_count": restored_deal_count,
+                    "restored_person_count": restored_person_count,
+                    "restored_signal_count": restored_signal_count,
+                    "restored_claim_count": restored_claim_count,
+                    "restored_alias_count": restored_alias_count,
+                    "restored_identity_link_count": restored_identity_link_count,
+                },
+            )
+            conn.execute(
+                """
+                UPDATE identity_merge_events
+                SET reversed_at = now(), reversal_of = %s
+                WHERE tenant_id = %s AND id = %s
+                """,
+                (reversal["id"], tenant_id, event_id),
+            )
+            from memory.keys import record_audit
+
+            record_audit(
+                conn,
+                tenant_id,
+                action="account_merge_reversed",
+                target_type="account",
+                target_id=source_id,
+                actor_id=performed_by,
+                detail={
+                    "merge_event_id": str(event_id),
+                    "reversal_event_id": str(reversal["id"]),
+                    "reason": normalized_reason,
+                },
+            )
+            return reversal
 
     def split_account(
         self,

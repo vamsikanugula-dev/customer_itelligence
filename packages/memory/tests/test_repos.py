@@ -296,9 +296,11 @@ def test_evidence_insert_is_idempotent(db, admin):
             assert EvidenceRepo(c, tid).insert(**kw) is None
 
     finally:
-        for table in ("evidence", "raw_items"):
+        admin.execute("SET app.deletion_mode = 'on'")
+        for table in ("claims", "evidence", "raw_items"):
             admin.execute(f"DELETE FROM {table} WHERE tenant_id=%s", (tid,))
         admin.execute("DELETE FROM tenants WHERE id=%s", (tid,))
+        admin.execute("RESET app.deletion_mode")
 
 
 def test_repo_cannot_write_foreign_tenant(db, admin):
@@ -1102,23 +1104,25 @@ def test_identity_decision_recording(db, admin):
     admin.execute("INSERT INTO tenants (id,name) VALUES (%s,'t')", (tid,))
 
     try:
+        raw_id = admin.execute(
+            """INSERT INTO raw_items (
+                tenant_id, source_type, source_id, content_hash, s3_uri,
+                occurred_at
+            ) VALUES (%s,'ticket','identity-test-1','hash','s3://x',%s)
+            RETURNING id""",
+            (tid, NOW),
+        ).fetchone()[0]
+        evidence = {
+            "id": admin.execute(
+                """INSERT INTO evidence (
+                    tenant_id, raw_item_id, source_type, occurred_at, quote,
+                    quote_span, extraction_version, pain
+                ) VALUES (%s,%s,'ticket',%s,'Acme Corporation','[0,16)','v1',
+                          'identity test') RETURNING id""",
+                (tid, raw_id, NOW),
+            ).fetchone()[0]
+        }
         with tenant_tx(db, tid) as c:
-            raw, _ = RawItemRepo(c, tid).register(
-                "ticket", "identity-test-1", "hash", "s3://x", NOW
-            )
-
-            evidence = EvidenceRepo(c, tid).insert(
-                raw_item_id=raw["id"],
-                source_type="ticket",
-                occurred_at=NOW,
-                quote="Acme Corporation",
-                quote_span=(0, 16),
-                extraction_version="v1",
-                pain="identity test",
-            )
-
-            assert evidence is not None
-
             decision = IdentityDecisionRepo(c, tid).record_decision(
                 evidence_id=evidence["id"],
                 entity_type="account",
@@ -1149,23 +1153,26 @@ def test_identity_link_versioning(db, admin):
     admin.execute("INSERT INTO tenants (id,name) VALUES (%s,'t')", (tid,))
 
     try:
+        raw_id = admin.execute(
+            """INSERT INTO raw_items (
+                tenant_id, source_type, source_id, content_hash, s3_uri,
+                occurred_at
+            ) VALUES (%s,'ticket','identity-link-1','hash','s3://x',%s)
+            RETURNING id""",
+            (tid, NOW),
+        ).fetchone()[0]
+        evidence = {
+            "id": admin.execute(
+                """INSERT INTO evidence (
+                    tenant_id, raw_item_id, source_type, occurred_at, quote,
+                    quote_span, extraction_version, pain
+                ) VALUES (%s,%s,'ticket',%s,'Acme','[0,4)','v1',
+                          'identity link test') RETURNING id""",
+                (tid, raw_id, NOW),
+            ).fetchone()[0]
+        }
         with tenant_tx(db, tid) as c:
             account = AccountRepo(c, tid).upsert_by_crm_id("identity-link-test", "Acme")
-
-            raw, _ = RawItemRepo(c, tid).register(
-                "ticket", "identity-link-1", "hash", "s3://x", NOW
-            )
-
-            evidence = EvidenceRepo(c, tid).insert(
-                raw_item_id=raw["id"],
-                source_type="ticket",
-                occurred_at=NOW,
-                quote="Acme",
-                quote_span=(0, 4),
-                extraction_version="v1",
-                pain="identity link test",
-            )
-            assert evidence is not None
 
             decision_repo = IdentityDecisionRepo(c, tid)
             decision = decision_repo.record_decision(
@@ -1230,22 +1237,25 @@ def test_identity_review_queue(db, admin):
     admin.execute("INSERT INTO tenants (id,name) VALUES (%s,'t')", (tid,))
 
     try:
+        raw_id = admin.execute(
+            """INSERT INTO raw_items (
+                tenant_id, source_type, source_id, content_hash, s3_uri,
+                occurred_at
+            ) VALUES (%s,'ticket','identity-review-1','hash','s3://x',%s)
+            RETURNING id""",
+            (tid, NOW),
+        ).fetchone()[0]
+        evidence = {
+            "id": admin.execute(
+                """INSERT INTO evidence (
+                    tenant_id, raw_item_id, source_type, occurred_at, quote,
+                    quote_span, extraction_version, pain
+                ) VALUES (%s,%s,'ticket',%s,'Acme','[0,4)','v1',
+                          'identity review test') RETURNING id""",
+                (tid, raw_id, NOW),
+            ).fetchone()[0]
+        }
         with tenant_tx(db, tid) as c:
-            raw, _ = RawItemRepo(c, tid).register(
-                "ticket", "identity-review-1", "hash", "s3://x", NOW
-            )
-
-            evidence = EvidenceRepo(c, tid).insert(
-                raw_item_id=raw["id"],
-                source_type="ticket",
-                occurred_at=NOW,
-                quote="Acme",
-                quote_span=(0, 4),
-                extraction_version="v1",
-                pain="identity review test",
-            )
-            assert evidence is not None
-
             reviews = IdentityReviewRepo(c, tid)
 
             review = reviews.create_review(
@@ -1297,22 +1307,25 @@ def test_identity_review_status_update(db, admin):
     ).fetchone()[0]
 
     try:
+        raw_id = admin.execute(
+            """INSERT INTO raw_items (
+                tenant_id, source_type, source_id, content_hash, s3_uri,
+                occurred_at
+            ) VALUES (%s,'ticket','identity-review-status-1','hash',
+                      's3://x',%s) RETURNING id""",
+            (tid, NOW),
+        ).fetchone()[0]
+        evidence = {
+            "id": admin.execute(
+                """INSERT INTO evidence (
+                    tenant_id, raw_item_id, source_type, occurred_at, quote,
+                    quote_span, extraction_version, pain
+                ) VALUES (%s,%s,'ticket',%s,'Acme','[0,4)','v1',
+                          'identity review status test') RETURNING id""",
+                (tid, raw_id, NOW),
+            ).fetchone()[0]
+        }
         with tenant_tx(db, tid) as c:
-            raw, _ = RawItemRepo(c, tid).register(
-                "ticket", "identity-review-status-1", "hash", "s3://x", NOW
-            )
-
-            evidence = EvidenceRepo(c, tid).insert(
-                raw_item_id=raw["id"],
-                source_type="ticket",
-                occurred_at=NOW,
-                quote="Acme",
-                quote_span=(0, 4),
-                extraction_version="v1",
-                pain="identity review status test",
-            )
-            assert evidence is not None
-
             reviews = IdentityReviewRepo(c, tid)
 
             review = reviews.create_review(

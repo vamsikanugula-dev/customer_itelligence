@@ -161,6 +161,60 @@ def test_adjudicator_calls_gateway_with_auth_and_idempotency():
     ]
 
 
+def test_adjudicator_redacts_pii_but_keeps_identifiers_verbatim():
+    request = AdjudicationRequest(
+        tenant_id="11111111-1111-4111-8111-111111111111",
+        evidence=AdjudicationEvidence(
+            entity_type="person",
+            evidence_id="ev-555-123-4567",
+            crm_id="crm-555-123-4567",
+            email="alice@acme.example",
+            name="Alice Example",
+        ),
+        candidates=(
+            AdjudicationCandidate(
+                entity_type="person",
+                entity_id="person-555-123-4567",
+                confidence=0.9,
+                signal="fuzzy",
+                details={"name": "Alice Example", "email": "alice@acme.example"},
+            ),
+        ),
+        request_key="redaction-test-key",
+    )
+    captured: dict[str, Any] = {}
+
+    def transport(
+        url: str,
+        body: bytes,
+        headers: dict[str, str],
+        timeout: float,
+    ) -> tuple[int, bytes]:
+        del url, headers, timeout
+        captured["body"] = json.loads(body.decode("utf-8"))
+        return (
+            200,
+            response_body(
+                json.dumps(
+                    {
+                        "decision": "abstain",
+                        "selected_entity_id": None,
+                        "confidence": 0.2,
+                        "reason": "ambiguous",
+                    }
+                )
+            ),
+        )
+
+    GatewayLLMAdjudicator(make_config(), transport=transport).adjudicate(request)
+    payload = json.loads(captured["body"]["messages"][1]["content"])
+    assert payload["evidence"]["evidence_id"] == "ev-555-123-4567"
+    assert payload["evidence"]["crm_id"] == "crm-555-123-4567"
+    assert payload["evidence"]["email"] == "[REDACTED_EMAIL]"
+    assert payload["candidates"][0]["entity_id"] == "person-555-123-4567"
+    assert payload["candidates"][0]["details"]["email"] == "[REDACTED_EMAIL]"
+
+
 def test_adjudicator_supports_abstention():
     request = make_request()
 

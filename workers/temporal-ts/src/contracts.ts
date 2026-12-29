@@ -5,6 +5,7 @@ export interface LoadedRawItem {
   sourceType: string;
   contentHash: string;
   payloadRef: string;
+  subjectKeyId?: string | null;
 }
 
 export interface UnderstoodRawItem extends LoadedRawItem {

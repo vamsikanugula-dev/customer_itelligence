@@ -6,6 +6,7 @@ import pytest
 from conftest import ADMIN_URL, APP_URL
 from connectors.base import Connector
 from connectors.models import (
+    ConnectorCompliance,
     ConnectorHealth,
     CRMRecord,
     SyncCursor,
@@ -76,6 +77,14 @@ class FakeConnector(Connector):
     @property
     def schema_version(self):
         return "1.0"
+
+    @property
+    def compliance(self):
+        return ConnectorCompliance(
+            terms_version="test-v1",
+            legal_basis="test",
+            storage_allowed=True,
+        )
 
 
 @pytest.fixture

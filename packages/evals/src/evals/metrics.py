@@ -114,12 +114,98 @@ def label_f1(expected: Any, predicted: Any) -> float:
     return 2 * precision * recall / (precision + recall)
 
 
+def exact_quote_rate(
+    expected: Any,
+    predicted: Any,
+    input_data: dict[str, Any] | None = None,
+) -> float:
+    """Code-computed exact quote support against the dataset source text.
+
+    Fuzzy alignment never counts, and a ``source_text`` returned by the
+    predictor is ignored. The source text must come from the dataset input.
+    """
+    del expected
+    if not isinstance(predicted, dict) or not isinstance(input_data, dict):
+        return 0.0
+    source = input_data.get("text")
+    if not isinstance(source, str):
+        return 0.0
+    quotes = predicted.get("quotes")
+    if quotes is None:
+        quotes = [predicted.get("quote")]
+    if (
+        not isinstance(quotes, list)
+        or not quotes
+        or not all(isinstance(q, str) and q for q in quotes)
+    ):
+        return 0.0
+    # Predicted spans must be exact and non-overlapping in the source text.
+    offsets = predicted.get("offsets")
+    if offsets is not None:
+        if not isinstance(offsets, list) or len(offsets) != len(quotes):
+            return 0.0
+        intervals: list[tuple[int, int]] = []
+        for quote, offset in zip(quotes, offsets, strict=True):
+            if not isinstance(offset, (list, tuple)) or len(offset) != 2:
+                return 0.0
+            start, end = offset
+            if (
+                isinstance(start, bool)
+                or isinstance(end, bool)
+                or not isinstance(start, int)
+                or not isinstance(end, int)
+            ):
+                return 0.0
+            if start < 0 or end <= start or end > len(source):
+                return 0.0
+            if source[start:end] != quote:
+                return 0.0
+            intervals.append((start, end))
+        intervals.sort()
+        for previous, current in zip(intervals, intervals[1:], strict=False):
+            if current[0] < previous[1]:
+                return 0.0
+        return 1.0
+    return float(all(quote in source for quote in quotes))
+
+
+def support_rate(expected: Any, predicted: Any) -> float:
+    """Human or calibrated judge support label."""
+    if isinstance(predicted, dict):
+        value = predicted.get("supported")
+    else:
+        value = predicted
+    return float(bool(value) is True)
+
+
+def claim_recall(expected: Any, predicted: Any) -> float:
+    """Recall of planted claims by type and statement key."""
+    if not isinstance(expected, list) or not isinstance(predicted, list):
+        raise TypeError("claim_recall expects lists of claims")
+    expected_keys = {
+        (item.get("claim_type"), item.get("statement"))
+        for item in expected
+        if isinstance(item, dict)
+    }
+    predicted_keys = {
+        (item.get("claim_type"), item.get("statement"))
+        for item in predicted
+        if isinstance(item, dict)
+    }
+    if not expected_keys:
+        return 1.0 if not predicted_keys else 0.0
+    return len(expected_keys & predicted_keys) / len(expected_keys)
+
+
 METRICS: dict[str, Metric] = {
     "exact_match": exact_match,
     "field_accuracy": field_accuracy,
     "label_precision": label_precision,
     "label_recall": label_recall,
     "label_f1": label_f1,
+    "exact_quote_rate": exact_quote_rate,
+    "support_rate": support_rate,
+    "claim_recall": claim_recall,
 }
 
 

@@ -112,6 +112,9 @@ def test_metric_registry_contains_all_metrics():
         "label_precision",
         "label_recall",
         "label_f1",
+        "exact_quote_rate",
+        "support_rate",
+        "claim_recall",
     }
 
 

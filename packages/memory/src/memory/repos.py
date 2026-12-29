@@ -11,7 +11,6 @@ from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
-from psycopg.types.range import Range
 
 Row = dict[str, Any]
 
@@ -578,6 +577,8 @@ class RawItemRepo(_Repo):
         content_hash: str,
         s3_uri: str,
         occurred_at: datetime,
+        subject_key_id: UUID | None = None,
+        retention_expires_at: datetime | None = None,
     ) -> tuple[Row, bool]:
         """Idempotent. Same (source, id, hash) returns the same row."""
 
@@ -589,9 +590,11 @@ class RawItemRepo(_Repo):
                 source_id,
                 content_hash,
                 s3_uri,
-                occurred_at
+                occurred_at,
+                subject_key_id,
+                retention_expires_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (
                 tenant_id,
                 source_type,
@@ -608,6 +611,8 @@ class RawItemRepo(_Repo):
                 content_hash,
                 s3_uri,
                 occurred_at,
+                subject_key_id,
+                retention_expires_at,
             ),
         ).fetchone()
 
@@ -765,11 +770,15 @@ class EvidenceRepo(_Repo):
         identity_confidence: float | None = None,
         **fields: str | None,
     ) -> Row | None:
-        """Append-only + idempotent on
-        (raw_item_id, extraction_version, quote_span).
+        """Write one claim per non-empty field into ``claims``.
 
-        fields = goal/pain/workaround/impact/frequency/requested_solution.
+        Legacy compatibility only: the flat ``evidence`` table is now
+        read-only, and the model-supplied ``confidence`` is not persisted as
+        a calibrated score.
         """
+        from .claims import ClaimsRepo, build_span
+
+        del confidence, identity_confidence
         allowed = {
             "goal",
             "pain",
@@ -779,62 +788,48 @@ class EvidenceRepo(_Repo):
             "requested_solution",
         }
         bad = set(fields) - allowed
-
         if bad:
             raise ValueError(f"unknown evidence fields: {bad}")
 
-        cols = [
-            "tenant_id",
-            "raw_item_id",
-            "account_id",
-            "person_id",
-            "source_type",
-            "occurred_at",
-            "quote",
-            "quote_span",
-            "confidence",
-            "extraction_version",
-            "model",
-            "identity_confidence",
-            *fields,
-        ]
-
-        vals = [
-            self.tenant_id,
-            raw_item_id,
-            account_id,
-            person_id,
-            source_type,
-            occurred_at,
-            quote,
-            Range(*quote_span),
-            confidence,
-            extraction_version,
-            model,
-            identity_confidence,
-            *fields.values(),
-        ]
-
-        placeholders = ",".join(["%s"] * len(cols))
-
-        return self.conn.execute(
-            f"""INSERT INTO evidence ({",".join(cols)})
-                VALUES ({placeholders})
-                ON CONFLICT
-                (tenant_id, raw_item_id, extraction_version, quote_span)
-                DO NOTHING
-                RETURNING *""",
-            vals,
-        ).fetchone()
+        char_start, char_end = quote_span
+        claims = ClaimsRepo(self.conn, self.tenant_id)
+        first: Row | None = None
+        for claim_type, statement in fields.items():
+            if statement is None or not statement.strip():
+                continue
+            span = build_span(
+                segment_id=f"legacy:{raw_item_id}:{claim_type}:{char_start}:{char_end}",
+                quote=quote,
+                text_version=extraction_version,
+            )
+            # Preserve caller-computed v1 offsets for legacy-shaped input.
+            span["char_start"] = char_start
+            span["char_end"] = char_end
+            row = claims.insert(
+                raw_item_id=raw_item_id,
+                claim_type=claim_type,
+                statement=statement,
+                spans=[span],
+                account_id=account_id,
+                person_id=person_id,
+                source_type=source_type,
+                occurred_at=occurred_at,
+                extraction_version=extraction_version,
+                model=model,
+                asserted_by="customer",
+            )
+            if first is None and row is not None:
+                first = row
+        if not fields:
+            raise ValueError("at least one evidence field is required")
+        return first
 
     def for_account(self, account_id: UUID, limit: int = 100) -> list[Row]:
-        return self.conn.execute(
-            """SELECT * FROM evidence
-               WHERE account_id = %s
-               ORDER BY occurred_at DESC
-               LIMIT %s""",
-            (account_id, limit),
-        ).fetchall()
+        from .claims import ClaimsRepo
+
+        return ClaimsRepo(self.conn, self.tenant_id).legacy_for_account(
+            account_id, limit
+        )
 
 
 class DeadLetterRepo(_Repo):
@@ -1234,6 +1229,41 @@ class ConnectorInstallationRepo(_Repo):
               AND id = %s
             """,
             (self.tenant_id, installation_id),
+        ).fetchone()
+
+    def update_compliance(
+        self,
+        installation_id: UUID,
+        *,
+        terms_version: str,
+        legal_basis: str,
+        storage_allowed: bool,
+        retention_policy: str,
+        ai_use_restrictions: list[str],
+    ) -> Row | None:
+        """Persist connector terms and permitted-use metadata."""
+        return self.conn.execute(
+            """
+            UPDATE connector_installations
+            SET terms_version = %s,
+                legal_basis = %s,
+                storage_allowed = %s,
+                retention_policy = %s,
+                ai_use_restrictions = %s,
+                updated_at = now()
+            WHERE tenant_id = %s
+              AND id = %s
+            RETURNING *
+            """,
+            (
+                terms_version,
+                legal_basis,
+                storage_allowed,
+                retention_policy,
+                Jsonb(ai_use_restrictions),
+                self.tenant_id,
+                installation_id,
+            ),
         ).fetchone()
 
     def get_by_provider_account(
@@ -1808,6 +1838,31 @@ class ConnectorWebhookEventRepo(_Repo):
             RETURNING *
             """,
             (self.tenant_id, event_id),
+        ).fetchone()
+
+        if row is None:
+            raise ValueError(f"Processing webhook event {event_id} does not exist")
+
+        return row
+
+    def mark_blocked(self, event_id: UUID, reason: str) -> Row:
+        """Close an event that policy blocks; do not schedule a retry."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Blocked reason must be a non-empty string")
+
+        row = self.conn.execute(
+            """
+            UPDATE connector_webhook_events
+            SET status = 'processed',
+                processed_at = now(),
+                processing_started_at = NULL,
+                last_error = %s
+            WHERE tenant_id = %s
+              AND id = %s
+              AND status = 'processing'
+            RETURNING *
+            """,
+            (reason, self.tenant_id, event_id),
         ).fetchone()
 
         if row is None:

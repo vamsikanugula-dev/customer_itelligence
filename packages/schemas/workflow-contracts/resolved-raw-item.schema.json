@@ -7,6 +7,7 @@
     "sourceType": { "type": "string", "minLength": 1 },
     "contentHash": { "type": "string", "minLength": 1 },
     "payloadRef": { "type": "string", "minLength": 1 },
+    "subjectKeyId": { "type": ["string", "null"] },
     "understanding": {
       "type": "object",
       "properties": {
