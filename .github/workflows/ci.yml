@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt && pip install -e packages/memory -e packages/evals -e packages/connectors
+      - run: ruff check packages migrations scripts
+      - run: mypy --explicit-package-bases packages/memory/src/memory
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/generate_contracts.py --check
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd apps/api && npm ci && npm test && npm run typecheck
+      - run: cd packages/llm-gateway && npm ci && npm test && npm run typecheck
+
+  db-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: customer_intelligence
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DATABASE_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/customer_intelligence
+      APP_DB_PASSWORD: app_dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt && pip install -e packages/memory -e packages/evals -e packages/connectors
+      - run: |
+          PGPASSWORD=postgres psql -h localhost -U postgres -d customer_intelligence \
+            -c "CREATE DATABASE cip_test TEMPLATE template0"
+          python -m alembic -c migrations/alembic.ini upgrade head
+      - run: pytest packages/memory/tests -q
+      - run: PYTHONPATH=packages/evals/src pytest packages/evals/tests -q
+      - run: PYTHONPATH=packages/evals/src pytest packages/connectors/tests -q
+      - name: Migration rollback and RLS
+        run: pytest packages/memory/tests/test_tenant_isolation.py -q -k "roll_back or rls or isolation"
+
+  eval-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt && pip install -e packages/memory -e packages/evals
+      - run: make eval

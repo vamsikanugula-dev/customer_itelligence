@@ -13,6 +13,7 @@ from memory import (
     TenantConcurrencyRepo,
     tenant_tx,
 )
+from memory.keys import LocalKeyService
 from temporalio import activity
 
 SCHEMA_DIR = (
@@ -48,9 +49,22 @@ async def understand_raw_item(
     )
 
     store = S3RawStore()
+    decrypt_key: bytes | None = None
+    subject_key_id = item.get("subjectKeyId")
+    if subject_key_id:
+        tenant_uuid = UUID(item["tenantId"])
+        db = Database()
+        try:
+            with tenant_tx(db, tenant_uuid) as conn:
+                decrypt_key = LocalKeyService(conn, tenant_id=tenant_uuid).unwrap(
+                    tenant_uuid, UUID(subject_key_id)
+                )
+        finally:
+            db.close()
     content = store.get(
         item["payloadRef"],
         expected_hash=item["contentHash"],
+        decrypt_key=decrypt_key,
     )
 
     result = {
@@ -125,6 +139,11 @@ class RawItemActivities:
                 "sourceType": row["source_type"],
                 "contentHash": row["content_hash"],
                 "payloadRef": row["s3_uri"],
+                "subjectKeyId": (
+                    str(row["subject_key_id"])
+                    if row["subject_key_id"] is not None
+                    else None
+                ),
             }
 
         validate_payload(

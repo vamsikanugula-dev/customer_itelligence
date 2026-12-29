@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from urllib.parse import urlparse
 
+from .redaction import redact_structured, redact_text
+
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:4010"
 DEFAULT_GATEWAY_MODEL = "glm-flash"
 DEFAULT_GATEWAY_ISSUER = "customer-intelligence"
@@ -484,6 +486,19 @@ class GatewayLLMAdjudicator:
             self.config,
             request.tenant_id,
         )
+        evidence_payload = request.evidence.as_dict()
+        for field_name in ("email", "name", "alias_value", "domain"):
+            field_value = evidence_payload.get(field_name)
+            if isinstance(field_value, str):
+                evidence_payload[field_name] = redact_text(field_value).text
+        candidate_payloads = []
+        for candidate in request.candidates:
+            candidate_payload = candidate.as_dict()
+            candidate_payload["details"] = redact_structured(
+                candidate_payload.get("details", {})
+            )
+            candidate_payloads.append(candidate_payload)
+
         body = json.dumps(
             {
                 "model": self.config.model,
@@ -504,11 +519,8 @@ class GatewayLLMAdjudicator:
                         "role": "user",
                         "content": json.dumps(
                             {
-                                "evidence": request.evidence.as_dict(),
-                                "candidates": [
-                                    candidate.as_dict()
-                                    for candidate in request.candidates
-                                ],
+                                "evidence": evidence_payload,
+                                "candidates": candidate_payloads,
                             },
                             separators=(",", ":"),
                             sort_keys=True,

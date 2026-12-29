@@ -52,6 +52,26 @@ class SyncResult:
 
 
 @dataclass(frozen=True)
+class ConnectorCompliance:
+    """Terms and permitted-use metadata for a connector source."""
+
+    terms_version: str
+    legal_basis: str
+    storage_allowed: bool = True
+    retention_policy: str = "default"
+    ai_use_restrictions: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "terms_version": self.terms_version,
+            "legal_basis": self.legal_basis,
+            "storage_allowed": self.storage_allowed,
+            "retention_policy": self.retention_policy,
+            "ai_use_restrictions": list(self.ai_use_restrictions),
+        }
+
+
+@dataclass(frozen=True)
 class ConnectorHealth:
     healthy: bool
     status: str

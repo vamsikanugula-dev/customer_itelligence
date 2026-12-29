@@ -43,8 +43,23 @@ class SyncService:
         if sync_type not in {"backfill", "incremental"}:
             raise ValueError("sync_type must be backfill or incremental")
 
+        compliance = connector.compliance
+        if not compliance.storage_allowed:
+            raise PermissionError(
+                f"Source '{type(connector).__name__}' terms prohibit "
+                "persistence (storage_allowed=false); sync is blocked."
+            )
+
         # Load the saved cursor and start a durable sync run.
         with tenant_tx(self.db, tenant_id) as conn:
+            ConnectorInstallationRepo(conn, tenant_id).update_compliance(
+                installation_id,
+                terms_version=compliance.terms_version,
+                legal_basis=compliance.legal_basis,
+                storage_allowed=compliance.storage_allowed,
+                retention_policy=compliance.retention_policy,
+                ai_use_restrictions=list(compliance.ai_use_restrictions),
+            )
             repo = ConnectorSyncRepo(conn, tenant_id)
             repo.ensure_state(installation_id, object_type)
             state = repo.get_state(installation_id, object_type)

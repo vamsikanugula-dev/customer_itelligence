@@ -36,6 +36,36 @@ def test_json_report_contains_aggregate_metrics():
 
     assert data["total_examples"] == 1
     assert data["metrics"]["exact_match"] == 1.0
+    assert "dataset_version" not in data
+
+
+def test_json_report_uses_manifest_version(tmp_path):
+    dataset_dir = tmp_path / "gold" / "v2"
+    dataset_dir.mkdir(parents=True)
+    items = dataset_dir / "items.jsonl"
+    items.write_text(
+        '{"id":"ext-001","task":"extraction",'
+        '"input":{"text":"Cannot export CSV"},'
+        '"expected":{"issue":"CSV export failure"}}\n',
+        encoding="utf-8",
+    )
+    manifest = {
+        "version": "v2",
+        "description": "test",
+        "label_date": "2026-01-01",
+        "normalisation_policy_version": "nfkc_ws_punct_v1",
+        "count": 1,
+        "items_file": "items.jsonl",
+    }
+    (dataset_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    report = run_evaluation(
+        items,
+        lambda data: {"issue": "CSV export failure"},
+        ["exact_match"],
+    )
+    output = write_json_report(report, tmp_path / "report.json")
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert data["dataset_version"] == "v2"
 
 
 def test_json_report_contains_prediction_details():

@@ -32,7 +32,13 @@ def account_fuzzy_score(
     domain_match: bool,
     has_domain: bool,
 ) -> float:
-    """Calculate the explainable weighted score for fuzzy account matching."""
+    """Single composite score for correlated account fields.
+
+    Email domain, company name and website are correlated signals, so they
+    are combined into one composite comparison (a bounded weighted score)
+    instead of independent Fellegi-Sunter log-odds terms. This prevents
+    double-counting the same evidence.
+    """
     if not 0.0 <= name_score <= 1.0:
         raise ValueError("name_score must be between 0 and 1")
 

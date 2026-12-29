@@ -8,6 +8,7 @@ from typing import Any
 
 from .dataset import load_dataset
 from .metrics import get_metric
+from .normalisation import load_manifest
 
 Predictor = Callable[[dict[str, Any]], Any]
 
@@ -31,6 +32,16 @@ class EvaluationReport:
     total_examples: int
     metrics: dict[str, float]
     examples: list[ExampleResult]
+    dataset_version: str | None = None
+
+
+def _resolve_dataset_version(dataset_path: str | Path) -> str | None:
+    """Read version from a validated manifest next to the dataset file."""
+    path = Path(dataset_path)
+    if not (path.parent / "manifest.json").is_file():
+        return None
+    manifest = load_manifest(path.parent)
+    return str(manifest["version"])
 
 
 def run_evaluation(
@@ -56,7 +67,10 @@ def run_evaluation(
         example_scores: dict[str, float] = {}
 
         for name, metric in selected_metrics.items():
-            score = metric(example.expected, predicted)
+            if name == "exact_quote_rate":
+                score = metric(example.expected, predicted, example.input)
+            else:
+                score = metric(example.expected, predicted)
 
             if not isinstance(score, (int, float)) or isinstance(score, bool):
                 raise TypeError(f"Metric {name!r} must return a numeric score.")
@@ -92,4 +106,5 @@ def run_evaluation(
         total_examples=total,
         metrics=aggregate_scores,
         examples=results,
+        dataset_version=_resolve_dataset_version(dataset_path),
     )

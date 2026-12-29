@@ -6,6 +6,7 @@ from typing import Any
 from connectors.base import Connector
 from connectors.hubspot.client import HubSpotAPIError, HubSpotClient
 from connectors.models import (
+    ConnectorCompliance,
     ConnectorHealth,
     CRMRecord,
     ObjectType,
@@ -66,6 +67,16 @@ class HubSpotConnector(Connector):
     @property
     def schema_version(self) -> str:
         return SCHEMA_VERSION
+
+    @property
+    def compliance(self) -> ConnectorCompliance:
+        return ConnectorCompliance(
+            terms_version="hubspot-api-terms-v1",
+            legal_basis="customer_controller_agreement",
+            storage_allowed=True,
+            retention_policy="source_default",
+            ai_use_restrictions=(),
+        )
 
     def close(self) -> None:
         self.client.close()

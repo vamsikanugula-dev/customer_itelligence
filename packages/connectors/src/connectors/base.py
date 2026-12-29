@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from connectors.models import (
+    ConnectorCompliance,
     ConnectorHealth,
     ObjectType,
     SyncCursor,
@@ -11,6 +12,21 @@ from connectors.models import (
 
 class Connector(ABC):
     """Contract implemented by every CRM connector."""
+
+    @property
+    def compliance(self) -> ConnectorCompliance:
+        """Terms metadata. Subclasses must override for real sources.
+
+        The default fails closed for storage until a connector declares its
+        terms explicitly.
+        """
+        return ConnectorCompliance(
+            terms_version="unconfigured",
+            legal_basis="unconfigured",
+            storage_allowed=False,
+            retention_policy="unconfigured",
+            ai_use_restrictions=("all",),
+        )
 
     @abstractmethod
     def authorize(self) -> None:

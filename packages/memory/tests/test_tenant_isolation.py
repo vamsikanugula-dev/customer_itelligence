@@ -28,6 +28,14 @@ TENANT_TABLES = [
     "identity_links",
     "identity_review_queue",
     "identity_merge_events",
+    "claims",
+    "review_tasks",
+    "need_aliases",
+    "eval_runs",
+    "audit_log",
+    "deletion_manifest",
+    "suppression_list",
+    "subject_keys",
 ]
 
 

@@ -9,6 +9,7 @@ from typing import Any
 
 from connectors.base import Connector
 from connectors.models import (
+    ConnectorCompliance,
     ConnectorHealth,
     CRMRecord,
     ObjectType,
@@ -78,6 +79,16 @@ class CSVConnector(Connector):
     @property
     def schema_version(self) -> str:
         return SCHEMA_VERSION
+
+    @property
+    def compliance(self) -> ConnectorCompliance:
+        return ConnectorCompliance(
+            terms_version="csv-import-v1",
+            legal_basis="customer_provided_export",
+            storage_allowed=True,
+            retention_policy="source_default",
+            ai_use_restrictions=(),
+        )
 
     def authorize(self) -> None:
         """Validate configured files and their required CSV headers."""

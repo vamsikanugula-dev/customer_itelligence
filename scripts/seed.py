@@ -77,6 +77,14 @@ def main() -> None:
                 pain="CSV export fails",
                 confidence=0.9,
             )
+
+            # Deletion-test persona: safe to erase end to end with U2.
+            PersonRepo(conn, tid).upsert_by_email(
+                acc["id"],
+                "Deletion Test Persona",
+                f"delete-me@{name}.com",
+                "member",
+            )
     db.close()
     print("seeded:", ", ".join(TENANTS))
 

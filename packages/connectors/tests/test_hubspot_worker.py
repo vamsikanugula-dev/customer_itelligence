@@ -7,7 +7,7 @@ import pytest
 from connectors.hubspot.client import HubSpotAPIError
 from connectors.hubspot.tokens import HubSpotOAuthError
 from connectors.hubspot.worker import HubSpotWebhookWorker
-from connectors.models import CRMRecord
+from connectors.models import ConnectorCompliance, CRMRecord
 
 TENANT_ID = uuid4()
 INSTALLATION_ID = uuid4()
@@ -36,10 +36,15 @@ class FakeSyncService:
 
 
 class FakeConnector:
-    def __init__(self, record=None, error=None):
+    def __init__(self, record=None, error=None, storage_allowed=True):
         self.record = record
         self.error = error
         self.calls = []
+        self.compliance = ConnectorCompliance(
+            terms_version="test-v1",
+            legal_basis="test",
+            storage_allowed=storage_allowed,
+        )
 
     def fetch_record(self, object_type, external_id):
         self.calls.append((object_type, external_id))
@@ -105,6 +110,11 @@ def make_worker(
             state.failure = error_message
             state.retry_delay = retry_delay_seconds
             return {"id": event_id, "status": "failed"}
+
+        def mark_blocked(self, event_id, reason):
+            state.processed = True
+            state.failure = reason
+            return {"id": event_id, "status": "processed"}
 
     class FakeRepo:
         def __init__(self, conn, tenant_id):
@@ -178,6 +188,29 @@ def test_process_next_fetches_and_processes_updated_record(monkeypatch):
     assert sync.records == [record]
     assert state.processed is True
     assert state.failure is None
+
+
+def test_prohibited_source_blocks_webhook_without_retry(monkeypatch):
+    record = CRMRecord(
+        object_type="contacts",
+        external_id="123",
+        properties={"name": "Example"},
+        updated_at=datetime.now(UTC),
+    )
+    connector = FakeConnector(record=record, storage_allowed=False)
+    worker, state, connector, sync = make_worker(
+        monkeypatch,
+        event=make_event(),
+        connector=connector,
+    )
+
+    assert worker.process_next(TENANT_ID, INSTALLATION_ID) is True
+
+    assert connector.calls == []
+    assert sync.records == []
+    assert state.processed is True
+    assert state.retry_delay is None
+    assert "storage_allowed=false" in state.failure
 
 
 def test_deletion_event_archives_without_api_fetch(monkeypatch):

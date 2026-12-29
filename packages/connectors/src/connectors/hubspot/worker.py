@@ -64,6 +64,18 @@ class HubSpotWebhookWorker:
         event_id = event["id"]
         attempts = event["attempts"]
 
+        if not self.connector.compliance.storage_allowed:
+            reason = (
+                f"Source '{type(self.connector).__name__}' terms prohibit "
+                "persistence (storage_allowed=false); webhook event blocked."
+            )
+            with tenant_tx(self.db, tenant_id) as conn:
+                ConnectorWebhookEventRepo(conn, tenant_id).mark_blocked(
+                    event_id=event_id,
+                    reason=reason,
+                )
+            return True
+
         try:
             record = self._build_record(event)
 

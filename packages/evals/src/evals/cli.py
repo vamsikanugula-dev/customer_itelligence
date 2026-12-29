@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 from .baseline import compare_with_baseline, create_baseline
+from .gates import evaluate_gates, render_gate_report
+from .normalisation import NORMALISATION_POLICY_VERSION
 from .report import write_json_report, write_markdown_report
 from .runner import EvaluationReport, Predictor, run_evaluation
 
@@ -148,6 +150,35 @@ def _check_baseline_command(args: argparse.Namespace) -> int:
     return 1
 
 
+def _gate_command(args: argparse.Namespace) -> int:
+    report = _evaluate(args)
+    metrics = report.metrics
+    result = evaluate_gates(
+        kind=args.kind,
+        n=report.total_examples,
+        support_rate=metrics.get("support_rate"),
+        support_lower=(args.support_lower if args.support_lower is not None else None),
+        paired_diff_lower=args.paired_diff_lower,
+        exact_quote_rate=metrics.get("exact_quote_rate"),
+        answer_faithfulness=metrics.get("answer_faithfulness"),
+        citation_precision=metrics.get("citation_precision"),
+        citation_recall=metrics.get("citation_recall"),
+        identity_auto_link_lower=args.identity_auto_link_lower,
+    )
+    result["normalisation_policy_version"] = NORMALISATION_POLICY_VERSION
+    _print_metrics(metrics)
+    print()
+    print(render_gate_report(result))
+    if args.json_report:
+        import json
+        from pathlib import Path
+
+        path = Path(args.json_report)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return 0 if result["passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the evaluation CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -159,6 +190,22 @@ def build_parser() -> argparse.ArgumentParser:
         dest="command",
         required=True,
     )
+
+    gate_parser = subparsers.add_parser(
+        "gate",
+        help="Run an evaluation and fail closed on gate verdicts.",
+    )
+    _add_evaluation_arguments(gate_parser)
+    gate_parser.add_argument(
+        "--kind",
+        choices=("extraction", "support", "identity", "smoke"),
+        default="extraction",
+    )
+    gate_parser.add_argument("--support-lower", type=float, default=None)
+    gate_parser.add_argument("--paired-diff-lower", type=float, default=None)
+    gate_parser.add_argument("--identity-auto-link-lower", type=float, default=None)
+    gate_parser.add_argument("--json-report", default="")
+    gate_parser.set_defaults(handler=_gate_command)
 
     run_parser = subparsers.add_parser(
         "run",

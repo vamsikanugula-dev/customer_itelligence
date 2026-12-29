@@ -4,13 +4,15 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .normalisation import NORMALISATION_POLICY_VERSION
 from .runner import EvaluationReport
 
 
 def _report_data(report: EvaluationReport) -> dict[str, Any]:
     """Convert an evaluation report into JSON-compatible data."""
-    return {
+    data: dict[str, Any] = {
         "dataset_path": report.dataset_path,
+        "normalisation_policy_version": NORMALISATION_POLICY_VERSION,
         "total_examples": report.total_examples,
         "metrics": report.metrics,
         "examples": [
@@ -24,6 +26,9 @@ def _report_data(report: EvaluationReport) -> dict[str, Any]:
             for example in report.examples
         ],
     }
+    if report.dataset_version is not None:
+        data["dataset_version"] = report.dataset_version
+    return data
 
 
 def write_json_report(
@@ -48,6 +53,7 @@ def render_markdown_report(report: EvaluationReport) -> str:
         "# Evaluation Report",
         "",
         f"- Dataset: `{report.dataset_path}`",
+        f"- Normalisation policy: `{NORMALISATION_POLICY_VERSION}`",
         f"- Total examples: {report.total_examples}",
         "",
         "## Aggregate Metrics",
