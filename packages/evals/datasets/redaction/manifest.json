@@ -1,0 +1,9 @@
+{
+  "version": "v1",
+  "description": "Synthetic 200-item redaction gold set",
+  "label_date": "2026-12-30",
+  "normalisation_policy_version": "nfkc_ws_punct_v1",
+  "count": 200,
+  "items_file": "v1.jsonl",
+  "synthetic": true
+}

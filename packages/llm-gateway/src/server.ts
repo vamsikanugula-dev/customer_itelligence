@@ -29,6 +29,10 @@ import type { UsageRepository } from "./usage/repository.js";
 import { calculateUsageCost } from "./pricing/calculator.js";
 
 import type { IdempotencyRepository } from "./idempotency/repository.js";
+import {
+  redactMessages,
+  type RedactionHook,
+} from "./redaction/hook.js";
 
 interface GatewayDependencies {
   readonly pool?: Pick<Pool, "query">;
@@ -38,6 +42,7 @@ interface GatewayDependencies {
     IdempotencyRepository,
     "claim" | "complete" | "markUncertain"
   >;
+  readonly redactionHook?: RedactionHook;
 }
 
 interface InvocationBody {
@@ -472,10 +477,12 @@ export function createGatewayServer(
         };
       }
 
+      const redactionHook =
+        dependencies.redactionHook ?? redactMessages;
       const invocationRequest: ModelInvocationRequest = {
         requestId: claimedRecord?.id ?? randomUUID(),
         model: body.model,
-        messages: body.messages,
+        messages: redactionHook(body.messages, principal.tenantId),
         maxTokens: body.maxTokens,
         ...(body.temperature !== undefined
           ? { temperature: body.temperature }

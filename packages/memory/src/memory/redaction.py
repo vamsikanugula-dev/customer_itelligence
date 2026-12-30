@@ -1,11 +1,11 @@
-"""Deterministic PII redaction before data crosses the LLM gateway (U2)."""
+"""Deterministic PII redaction before data crosses the LLM gateway (U2/Task 7)."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,9 @@ PHONE_RE = re.compile(
     r"\d{3}[\s.-]?\d{4}(?!\w)"
 )
 SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+IPV4_RE = re.compile(
+    r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b"
+)
 
 PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("email", EMAIL_RE, "[REDACTED_EMAIL]"),
@@ -23,39 +25,190 @@ PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("phone", PHONE_RE, "[REDACTED_PHONE]"),
     ("ipv4", IPV4_RE, "[REDACTED_IP]"),
 )
+DEFAULT_CATEGORIES = ("email", "phone", "ssn", "ipv4")
+
+
+@dataclass(frozen=True, slots=True)
+class RedactionChunk:
+    """A range in redacted text mapped to a range in the input text."""
+
+    start: int
+    end: int
+    raw_start: int
+    raw_end: int
+    kind: str = "kept"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "start": self.start,
+            "end": self.end,
+            "raw_start": self.raw_start,
+            "raw_end": self.raw_end,
+            "kind": self.kind,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RedactionPolicy:
+    enabled: bool = True
+    categories: tuple[str, ...] = DEFAULT_CATEGORIES
+
+    def __post_init__(self) -> None:
+        invalid = set(self.categories) - set(DEFAULT_CATEGORIES)
+        if invalid:
+            raise ValueError(f"Unknown redaction categories: {sorted(invalid)}")
 
 
 @dataclass(frozen=True)
 class RedactionResult:
     text: str
     counts: dict[str, int]
+    offset_map: tuple[RedactionChunk, ...] = field(default_factory=tuple)
 
     @property
     def redacted(self) -> bool:
         return any(self.counts.values())
 
 
-def redact_text(text: str) -> RedactionResult:
+def _group_mapping(
+    mapping: list[tuple[int, int, str]],
+) -> tuple[RedactionChunk, ...]:
+    chunks: list[RedactionChunk] = []
+    start = 0
+    while start < len(mapping):
+        raw_start, raw_end, kind = mapping[start]
+        end = start + 1
+        if kind == "kept":
+            while end < len(mapping):
+                next_start, next_end, next_kind = mapping[end]
+                if next_kind != "kept" or next_start != raw_end:
+                    break
+                raw_end = next_end
+                end += 1
+        else:
+            while end < len(mapping):
+                next_start, next_end, next_kind = mapping[end]
+                if (
+                    next_kind != "redacted"
+                    or next_start != raw_start
+                    or next_end != raw_end
+                ):
+                    break
+                end += 1
+        chunks.append(
+            RedactionChunk(
+                start=start,
+                end=end,
+                raw_start=raw_start,
+                raw_end=raw_end,
+                kind=kind,
+            )
+        )
+        start = end
+    return tuple(chunks)
+
+
+def _redact_text_only(
+    text: str,
+    active_policy: RedactionPolicy,
+) -> tuple[str, dict[str, int]]:
+    if not active_policy.enabled:
+        return text, {}
+    current = text
     counts: dict[str, int] = {}
-    result = text
     for name, pattern, replacement in PATTERNS:
-        result, count = pattern.subn(replacement, result)
-        if name == "ipv4":
-            # Do not redact version-like strings or placeholders.
-            pass
-        if count:
-            counts[name] = count
-    return RedactionResult(text=result, counts=counts)
+        if name not in active_policy.categories:
+            continue
+        current, matched = pattern.subn(replacement, current)
+        if matched:
+            counts[name] = counts.get(name, 0) + matched
+    return current, counts
 
 
-def redact_structured(value: Any) -> Any:
+def redact_text_with_map(
+    text: str,
+    policy: RedactionPolicy | None = None,
+) -> RedactionResult:
+    """Redact PII and return an offset map from output to input text."""
+
+    if not isinstance(text, str):
+        raise TypeError("text must be a string")
+    active_policy = policy or RedactionPolicy()
+    if not active_policy.enabled:
+        chunks = (RedactionChunk(0, len(text), 0, len(text), "kept"),) if text else ()
+        return RedactionResult(text=text, counts={}, offset_map=chunks)
+
+    current = text
+    # Each output character stores (input_start, input_end, kind).
+    current_map: list[tuple[int, int, str]] = [
+        (index, index + 1, "kept") for index in range(len(text))
+    ]
+    counts: dict[str, int] = {}
+
+    for name, pattern, replacement in PATTERNS:
+        if name not in active_policy.categories:
+            continue
+        matches = list(pattern.finditer(current))
+        if not matches:
+            continue
+        counts[name] = counts.get(name, 0) + len(matches)
+        pieces: list[str] = []
+        next_map: list[tuple[int, int, str]] = []
+        cursor = 0
+        for match in matches:
+            if match.start() < cursor:
+                continue
+            for index in range(cursor, match.start()):
+                pieces.append(current[index])
+                next_map.append(current_map[index])
+            if match.start() == match.end():
+                continue
+            matched_map = current_map[match.start() : match.end()]
+            if matched_map:
+                raw_start = min(item[0] for item in matched_map)
+                raw_end = max(item[1] for item in matched_map)
+            else:
+                raw_start = raw_end = match.start()
+            pieces.append(replacement)
+            next_map.extend((raw_start, raw_end, "redacted") for _ in replacement)
+            cursor = match.end()
+        if cursor < len(current):
+            for index in range(cursor, len(current)):
+                pieces.append(current[index])
+                next_map.append(current_map[index])
+        current = "".join(pieces)
+        current_map = next_map
+
+    return RedactionResult(
+        text=current,
+        counts=counts,
+        offset_map=_group_mapping(current_map),
+    )
+
+
+def redact_text(
+    text: str,
+    policy: RedactionPolicy | None = None,
+) -> RedactionResult:
+    active_policy = policy or RedactionPolicy()
+    redacted, counts = _redact_text_only(text, active_policy)
+    return RedactionResult(text=redacted, counts=counts)
+
+
+def redact_structured(
+    value: Any,
+    policy: RedactionPolicy | None = None,
+) -> Any:
     """Recursively redact every string leaf in a JSON-compatible value."""
+    active_policy = policy or RedactionPolicy()
     if isinstance(value, str):
-        return redact_text(value).text
+        return _redact_text_only(value, active_policy)[0]
     if isinstance(value, dict):
-        return {key: redact_structured(item) for key, item in value.items()}
+        return {
+            key: redact_structured(item, active_policy) for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
-        return [redact_structured(item) for item in value]
+        return [redact_structured(item, active_policy) for item in value]
     return value
 
 
@@ -71,7 +224,10 @@ def load_redaction_goldset(path: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
-def evaluate_redaction(goldset: list[dict[str, Any]]) -> dict[str, Any]:
+def evaluate_redaction(
+    goldset: list[dict[str, Any]],
+    policy: RedactionPolicy | None = None,
+) -> dict[str, Any]:
     """Return recall/precision metrics or an explicit not-measured status."""
     if not goldset:
         return {
@@ -84,7 +240,7 @@ def evaluate_redaction(goldset: list[dict[str, Any]]) -> dict[str, Any]:
     for item in goldset:
         text = str(item.get("text", ""))
         expected = str(item.get("expected", ""))
-        predicted = redact_text(text).text
+        predicted = redact_text_with_map(text, policy).text
         original_tokens = Counter(text.split())
         expected_tokens = Counter(expected.split())
         predicted_tokens = Counter(predicted.split())

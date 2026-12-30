@@ -60,6 +60,22 @@ def _delete_claims_for_subject(
     person_ids: list[str],
 ) -> tuple[int, list[str]]:
     if subject_type == "account":
+        conn.execute(
+            """
+            UPDATE understanding_failure_events
+            SET claim_id = NULL
+            WHERE tenant_id = %s
+              AND claim_id IN (
+                  SELECT id FROM claims
+                  WHERE tenant_id = %s
+                    AND (
+                        account_id = %s::uuid
+                        OR person_id = ANY(%s::uuid[])
+                    )
+              )
+            """,
+            (str(tenant_id), str(tenant_id), str(subject_id), person_ids),
+        )
         rows = conn.execute(
             """
             DELETE FROM claims
@@ -73,6 +89,19 @@ def _delete_claims_for_subject(
             (str(tenant_id), str(subject_id), person_ids),
         ).fetchall()
     elif person_ids:
+        conn.execute(
+            """
+            UPDATE understanding_failure_events
+            SET claim_id = NULL
+            WHERE tenant_id = %s
+              AND claim_id IN (
+                  SELECT id FROM claims
+                  WHERE tenant_id = %s
+                    AND person_id = ANY(%s::uuid[])
+              )
+            """,
+            (str(tenant_id), str(tenant_id), person_ids),
+        )
         rows = conn.execute(
             """
             DELETE FROM claims

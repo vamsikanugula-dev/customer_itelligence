@@ -1,4 +1,4 @@
-.PHONY: up down test lint typecheck contracts migrate eval eval-identity deletion-check
+.PHONY: up down test lint typecheck contracts migrate eval eval-identity eval-tickets deletion-check
 
 PYTHON ?= python
 PYTEST ?= pytest
@@ -48,6 +48,12 @@ eval-identity:
 	$(PYTHON) scripts/evaluate_identity_clusters.py \
 		--dataset packages/evals/datasets/identity/clusters.jsonl \
 		--json-report artifacts/evals/identity-clusters.json
+
+eval-tickets:
+	$(PYTHON) scripts/evaluate_tickets.py \
+		--baseline packages/evals/datasets/tickets/baseline-v1.json \
+		--report artifacts/evals/tickets-v1.json \
+		--markdown artifacts/evals/tickets-v1.md
 
 deletion-check:
 	$(PYTEST) packages/memory/tests/test_v2_upgrade.py -q -k "delete or crypto or retention"

@@ -76,3 +76,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt && pip install -e packages/memory -e packages/evals
       - run: make eval
+      - run: make eval-tickets

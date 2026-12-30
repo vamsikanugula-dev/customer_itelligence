@@ -1,0 +1,200 @@
+{"id": "redaction-0000", "text": "Email user0@example.com for ticket 0.", "expected": "Email [REDACTED_EMAIL] for ticket 0."}
+{"id": "redaction-0001", "text": "Call 555-123-1001 about ticket 1.", "expected": "Call [REDACTED_PHONE] about ticket 1."}
+{"id": "redaction-0002", "text": "SSN 123-45-1002 belongs to ticket 2.", "expected": "SSN [REDACTED_SSN] belongs to ticket 2."}
+{"id": "redaction-0003", "text": "Server 192.168.1.4 logged ticket 3.", "expected": "Server [REDACTED_IP] logged ticket 3."}
+{"id": "redaction-0004", "text": "Clean ticket 4 has no PII.", "expected": "Clean ticket 4 has no PII."}
+{"id": "redaction-0005", "text": "Email user5@example.com for ticket 5.", "expected": "Email [REDACTED_EMAIL] for ticket 5."}
+{"id": "redaction-0006", "text": "Call 555-123-1006 about ticket 6.", "expected": "Call [REDACTED_PHONE] about ticket 6."}
+{"id": "redaction-0007", "text": "SSN 123-45-1007 belongs to ticket 7.", "expected": "SSN [REDACTED_SSN] belongs to ticket 7."}
+{"id": "redaction-0008", "text": "Server 192.168.1.9 logged ticket 8.", "expected": "Server [REDACTED_IP] logged ticket 8."}
+{"id": "redaction-0009", "text": "Clean ticket 9 has no PII.", "expected": "Clean ticket 9 has no PII."}
+{"id": "redaction-0010", "text": "Email user10@example.com for ticket 10.", "expected": "Email [REDACTED_EMAIL] for ticket 10."}
+{"id": "redaction-0011", "text": "Call 555-123-1011 about ticket 11.", "expected": "Call [REDACTED_PHONE] about ticket 11."}
+{"id": "redaction-0012", "text": "SSN 123-45-1012 belongs to ticket 12.", "expected": "SSN [REDACTED_SSN] belongs to ticket 12."}
+{"id": "redaction-0013", "text": "Server 192.168.1.14 logged ticket 13.", "expected": "Server [REDACTED_IP] logged ticket 13."}
+{"id": "redaction-0014", "text": "Clean ticket 14 has no PII.", "expected": "Clean ticket 14 has no PII."}
+{"id": "redaction-0015", "text": "Email user15@example.com for ticket 15.", "expected": "Email [REDACTED_EMAIL] for ticket 15."}
+{"id": "redaction-0016", "text": "Call 555-123-1016 about ticket 16.", "expected": "Call [REDACTED_PHONE] about ticket 16."}
+{"id": "redaction-0017", "text": "SSN 123-45-1017 belongs to ticket 17.", "expected": "SSN [REDACTED_SSN] belongs to ticket 17."}
+{"id": "redaction-0018", "text": "Server 192.168.1.19 logged ticket 18.", "expected": "Server [REDACTED_IP] logged ticket 18."}
+{"id": "redaction-0019", "text": "Clean ticket 19 has no PII.", "expected": "Clean ticket 19 has no PII."}
+{"id": "redaction-0020", "text": "Email user20@example.com for ticket 20.", "expected": "Email [REDACTED_EMAIL] for ticket 20."}
+{"id": "redaction-0021", "text": "Call 555-123-1021 about ticket 21.", "expected": "Call [REDACTED_PHONE] about ticket 21."}
+{"id": "redaction-0022", "text": "SSN 123-45-1022 belongs to ticket 22.", "expected": "SSN [REDACTED_SSN] belongs to ticket 22."}
+{"id": "redaction-0023", "text": "Server 192.168.1.24 logged ticket 23.", "expected": "Server [REDACTED_IP] logged ticket 23."}
+{"id": "redaction-0024", "text": "Clean ticket 24 has no PII.", "expected": "Clean ticket 24 has no PII."}
+{"id": "redaction-0025", "text": "Email user25@example.com for ticket 25.", "expected": "Email [REDACTED_EMAIL] for ticket 25."}
+{"id": "redaction-0026", "text": "Call 555-123-1026 about ticket 26.", "expected": "Call [REDACTED_PHONE] about ticket 26."}
+{"id": "redaction-0027", "text": "SSN 123-45-1027 belongs to ticket 27.", "expected": "SSN [REDACTED_SSN] belongs to ticket 27."}
+{"id": "redaction-0028", "text": "Server 192.168.1.29 logged ticket 28.", "expected": "Server [REDACTED_IP] logged ticket 28."}
+{"id": "redaction-0029", "text": "Clean ticket 29 has no PII.", "expected": "Clean ticket 29 has no PII."}
+{"id": "redaction-0030", "text": "Email user30@example.com for ticket 30.", "expected": "Email [REDACTED_EMAIL] for ticket 30."}
+{"id": "redaction-0031", "text": "Call 555-123-1031 about ticket 31.", "expected": "Call [REDACTED_PHONE] about ticket 31."}
+{"id": "redaction-0032", "text": "SSN 123-45-1032 belongs to ticket 32.", "expected": "SSN [REDACTED_SSN] belongs to ticket 32."}
+{"id": "redaction-0033", "text": "Server 192.168.1.34 logged ticket 33.", "expected": "Server [REDACTED_IP] logged ticket 33."}
+{"id": "redaction-0034", "text": "Clean ticket 34 has no PII.", "expected": "Clean ticket 34 has no PII."}
+{"id": "redaction-0035", "text": "Email user35@example.com for ticket 35.", "expected": "Email [REDACTED_EMAIL] for ticket 35."}
+{"id": "redaction-0036", "text": "Call 555-123-1036 about ticket 36.", "expected": "Call [REDACTED_PHONE] about ticket 36."}
+{"id": "redaction-0037", "text": "SSN 123-45-1037 belongs to ticket 37.", "expected": "SSN [REDACTED_SSN] belongs to ticket 37."}
+{"id": "redaction-0038", "text": "Server 192.168.1.39 logged ticket 38.", "expected": "Server [REDACTED_IP] logged ticket 38."}
+{"id": "redaction-0039", "text": "Clean ticket 39 has no PII.", "expected": "Clean ticket 39 has no PII."}
+{"id": "redaction-0040", "text": "Email user40@example.com for ticket 40.", "expected": "Email [REDACTED_EMAIL] for ticket 40."}
+{"id": "redaction-0041", "text": "Call 555-123-1041 about ticket 41.", "expected": "Call [REDACTED_PHONE] about ticket 41."}
+{"id": "redaction-0042", "text": "SSN 123-45-1042 belongs to ticket 42.", "expected": "SSN [REDACTED_SSN] belongs to ticket 42."}
+{"id": "redaction-0043", "text": "Server 192.168.1.44 logged ticket 43.", "expected": "Server [REDACTED_IP] logged ticket 43."}
+{"id": "redaction-0044", "text": "Clean ticket 44 has no PII.", "expected": "Clean ticket 44 has no PII."}
+{"id": "redaction-0045", "text": "Email user45@example.com for ticket 45.", "expected": "Email [REDACTED_EMAIL] for ticket 45."}
+{"id": "redaction-0046", "text": "Call 555-123-1046 about ticket 46.", "expected": "Call [REDACTED_PHONE] about ticket 46."}
+{"id": "redaction-0047", "text": "SSN 123-45-1047 belongs to ticket 47.", "expected": "SSN [REDACTED_SSN] belongs to ticket 47."}
+{"id": "redaction-0048", "text": "Server 192.168.1.49 logged ticket 48.", "expected": "Server [REDACTED_IP] logged ticket 48."}
+{"id": "redaction-0049", "text": "Clean ticket 49 has no PII.", "expected": "Clean ticket 49 has no PII."}
+{"id": "redaction-0050", "text": "Email user50@example.com for ticket 50.", "expected": "Email [REDACTED_EMAIL] for ticket 50."}
+{"id": "redaction-0051", "text": "Call 555-123-1051 about ticket 51.", "expected": "Call [REDACTED_PHONE] about ticket 51."}
+{"id": "redaction-0052", "text": "SSN 123-45-1052 belongs to ticket 52.", "expected": "SSN [REDACTED_SSN] belongs to ticket 52."}
+{"id": "redaction-0053", "text": "Server 192.168.1.54 logged ticket 53.", "expected": "Server [REDACTED_IP] logged ticket 53."}
+{"id": "redaction-0054", "text": "Clean ticket 54 has no PII.", "expected": "Clean ticket 54 has no PII."}
+{"id": "redaction-0055", "text": "Email user55@example.com for ticket 55.", "expected": "Email [REDACTED_EMAIL] for ticket 55."}
+{"id": "redaction-0056", "text": "Call 555-123-1056 about ticket 56.", "expected": "Call [REDACTED_PHONE] about ticket 56."}
+{"id": "redaction-0057", "text": "SSN 123-45-1057 belongs to ticket 57.", "expected": "SSN [REDACTED_SSN] belongs to ticket 57."}
+{"id": "redaction-0058", "text": "Server 192.168.1.59 logged ticket 58.", "expected": "Server [REDACTED_IP] logged ticket 58."}
+{"id": "redaction-0059", "text": "Clean ticket 59 has no PII.", "expected": "Clean ticket 59 has no PII."}
+{"id": "redaction-0060", "text": "Email user60@example.com for ticket 60.", "expected": "Email [REDACTED_EMAIL] for ticket 60."}
+{"id": "redaction-0061", "text": "Call 555-123-1061 about ticket 61.", "expected": "Call [REDACTED_PHONE] about ticket 61."}
+{"id": "redaction-0062", "text": "SSN 123-45-1062 belongs to ticket 62.", "expected": "SSN [REDACTED_SSN] belongs to ticket 62."}
+{"id": "redaction-0063", "text": "Server 192.168.1.64 logged ticket 63.", "expected": "Server [REDACTED_IP] logged ticket 63."}
+{"id": "redaction-0064", "text": "Clean ticket 64 has no PII.", "expected": "Clean ticket 64 has no PII."}
+{"id": "redaction-0065", "text": "Email user65@example.com for ticket 65.", "expected": "Email [REDACTED_EMAIL] for ticket 65."}
+{"id": "redaction-0066", "text": "Call 555-123-1066 about ticket 66.", "expected": "Call [REDACTED_PHONE] about ticket 66."}
+{"id": "redaction-0067", "text": "SSN 123-45-1067 belongs to ticket 67.", "expected": "SSN [REDACTED_SSN] belongs to ticket 67."}
+{"id": "redaction-0068", "text": "Server 192.168.1.69 logged ticket 68.", "expected": "Server [REDACTED_IP] logged ticket 68."}
+{"id": "redaction-0069", "text": "Clean ticket 69 has no PII.", "expected": "Clean ticket 69 has no PII."}
+{"id": "redaction-0070", "text": "Email user70@example.com for ticket 70.", "expected": "Email [REDACTED_EMAIL] for ticket 70."}
+{"id": "redaction-0071", "text": "Call 555-123-1071 about ticket 71.", "expected": "Call [REDACTED_PHONE] about ticket 71."}
+{"id": "redaction-0072", "text": "SSN 123-45-1072 belongs to ticket 72.", "expected": "SSN [REDACTED_SSN] belongs to ticket 72."}
+{"id": "redaction-0073", "text": "Server 192.168.1.74 logged ticket 73.", "expected": "Server [REDACTED_IP] logged ticket 73."}
+{"id": "redaction-0074", "text": "Clean ticket 74 has no PII.", "expected": "Clean ticket 74 has no PII."}
+{"id": "redaction-0075", "text": "Email user75@example.com for ticket 75.", "expected": "Email [REDACTED_EMAIL] for ticket 75."}
+{"id": "redaction-0076", "text": "Call 555-123-1076 about ticket 76.", "expected": "Call [REDACTED_PHONE] about ticket 76."}
+{"id": "redaction-0077", "text": "SSN 123-45-1077 belongs to ticket 77.", "expected": "SSN [REDACTED_SSN] belongs to ticket 77."}
+{"id": "redaction-0078", "text": "Server 192.168.1.79 logged ticket 78.", "expected": "Server [REDACTED_IP] logged ticket 78."}
+{"id": "redaction-0079", "text": "Clean ticket 79 has no PII.", "expected": "Clean ticket 79 has no PII."}
+{"id": "redaction-0080", "text": "Email user80@example.com for ticket 80.", "expected": "Email [REDACTED_EMAIL] for ticket 80."}
+{"id": "redaction-0081", "text": "Call 555-123-1081 about ticket 81.", "expected": "Call [REDACTED_PHONE] about ticket 81."}
+{"id": "redaction-0082", "text": "SSN 123-45-1082 belongs to ticket 82.", "expected": "SSN [REDACTED_SSN] belongs to ticket 82."}
+{"id": "redaction-0083", "text": "Server 192.168.1.84 logged ticket 83.", "expected": "Server [REDACTED_IP] logged ticket 83."}
+{"id": "redaction-0084", "text": "Clean ticket 84 has no PII.", "expected": "Clean ticket 84 has no PII."}
+{"id": "redaction-0085", "text": "Email user85@example.com for ticket 85.", "expected": "Email [REDACTED_EMAIL] for ticket 85."}
+{"id": "redaction-0086", "text": "Call 555-123-1086 about ticket 86.", "expected": "Call [REDACTED_PHONE] about ticket 86."}
+{"id": "redaction-0087", "text": "SSN 123-45-1087 belongs to ticket 87.", "expected": "SSN [REDACTED_SSN] belongs to ticket 87."}
+{"id": "redaction-0088", "text": "Server 192.168.1.89 logged ticket 88.", "expected": "Server [REDACTED_IP] logged ticket 88."}
+{"id": "redaction-0089", "text": "Clean ticket 89 has no PII.", "expected": "Clean ticket 89 has no PII."}
+{"id": "redaction-0090", "text": "Email user90@example.com for ticket 90.", "expected": "Email [REDACTED_EMAIL] for ticket 90."}
+{"id": "redaction-0091", "text": "Call 555-123-1091 about ticket 91.", "expected": "Call [REDACTED_PHONE] about ticket 91."}
+{"id": "redaction-0092", "text": "SSN 123-45-1092 belongs to ticket 92.", "expected": "SSN [REDACTED_SSN] belongs to ticket 92."}
+{"id": "redaction-0093", "text": "Server 192.168.1.94 logged ticket 93.", "expected": "Server [REDACTED_IP] logged ticket 93."}
+{"id": "redaction-0094", "text": "Clean ticket 94 has no PII.", "expected": "Clean ticket 94 has no PII."}
+{"id": "redaction-0095", "text": "Email user95@example.com for ticket 95.", "expected": "Email [REDACTED_EMAIL] for ticket 95."}
+{"id": "redaction-0096", "text": "Call 555-123-1096 about ticket 96.", "expected": "Call [REDACTED_PHONE] about ticket 96."}
+{"id": "redaction-0097", "text": "SSN 123-45-1097 belongs to ticket 97.", "expected": "SSN [REDACTED_SSN] belongs to ticket 97."}
+{"id": "redaction-0098", "text": "Server 192.168.1.99 logged ticket 98.", "expected": "Server [REDACTED_IP] logged ticket 98."}
+{"id": "redaction-0099", "text": "Clean ticket 99 has no PII.", "expected": "Clean ticket 99 has no PII."}
+{"id": "redaction-0100", "text": "Email user100@example.com for ticket 100.", "expected": "Email [REDACTED_EMAIL] for ticket 100."}
+{"id": "redaction-0101", "text": "Call 555-123-1101 about ticket 101.", "expected": "Call [REDACTED_PHONE] about ticket 101."}
+{"id": "redaction-0102", "text": "SSN 123-45-1102 belongs to ticket 102.", "expected": "SSN [REDACTED_SSN] belongs to ticket 102."}
+{"id": "redaction-0103", "text": "Server 192.168.1.104 logged ticket 103.", "expected": "Server [REDACTED_IP] logged ticket 103."}
+{"id": "redaction-0104", "text": "Clean ticket 104 has no PII.", "expected": "Clean ticket 104 has no PII."}
+{"id": "redaction-0105", "text": "Email user105@example.com for ticket 105.", "expected": "Email [REDACTED_EMAIL] for ticket 105."}
+{"id": "redaction-0106", "text": "Call 555-123-1106 about ticket 106.", "expected": "Call [REDACTED_PHONE] about ticket 106."}
+{"id": "redaction-0107", "text": "SSN 123-45-1107 belongs to ticket 107.", "expected": "SSN [REDACTED_SSN] belongs to ticket 107."}
+{"id": "redaction-0108", "text": "Server 192.168.1.109 logged ticket 108.", "expected": "Server [REDACTED_IP] logged ticket 108."}
+{"id": "redaction-0109", "text": "Clean ticket 109 has no PII.", "expected": "Clean ticket 109 has no PII."}
+{"id": "redaction-0110", "text": "Email user110@example.com for ticket 110.", "expected": "Email [REDACTED_EMAIL] for ticket 110."}
+{"id": "redaction-0111", "text": "Call 555-123-1111 about ticket 111.", "expected": "Call [REDACTED_PHONE] about ticket 111."}
+{"id": "redaction-0112", "text": "SSN 123-45-1112 belongs to ticket 112.", "expected": "SSN [REDACTED_SSN] belongs to ticket 112."}
+{"id": "redaction-0113", "text": "Server 192.168.1.114 logged ticket 113.", "expected": "Server [REDACTED_IP] logged ticket 113."}
+{"id": "redaction-0114", "text": "Clean ticket 114 has no PII.", "expected": "Clean ticket 114 has no PII."}
+{"id": "redaction-0115", "text": "Email user115@example.com for ticket 115.", "expected": "Email [REDACTED_EMAIL] for ticket 115."}
+{"id": "redaction-0116", "text": "Call 555-123-1116 about ticket 116.", "expected": "Call [REDACTED_PHONE] about ticket 116."}
+{"id": "redaction-0117", "text": "SSN 123-45-1117 belongs to ticket 117.", "expected": "SSN [REDACTED_SSN] belongs to ticket 117."}
+{"id": "redaction-0118", "text": "Server 192.168.1.119 logged ticket 118.", "expected": "Server [REDACTED_IP] logged ticket 118."}
+{"id": "redaction-0119", "text": "Clean ticket 119 has no PII.", "expected": "Clean ticket 119 has no PII."}
+{"id": "redaction-0120", "text": "Email user120@example.com for ticket 120.", "expected": "Email [REDACTED_EMAIL] for ticket 120."}
+{"id": "redaction-0121", "text": "Call 555-123-1121 about ticket 121.", "expected": "Call [REDACTED_PHONE] about ticket 121."}
+{"id": "redaction-0122", "text": "SSN 123-45-1122 belongs to ticket 122.", "expected": "SSN [REDACTED_SSN] belongs to ticket 122."}
+{"id": "redaction-0123", "text": "Server 192.168.1.124 logged ticket 123.", "expected": "Server [REDACTED_IP] logged ticket 123."}
+{"id": "redaction-0124", "text": "Clean ticket 124 has no PII.", "expected": "Clean ticket 124 has no PII."}
+{"id": "redaction-0125", "text": "Email user125@example.com for ticket 125.", "expected": "Email [REDACTED_EMAIL] for ticket 125."}
+{"id": "redaction-0126", "text": "Call 555-123-1126 about ticket 126.", "expected": "Call [REDACTED_PHONE] about ticket 126."}
+{"id": "redaction-0127", "text": "SSN 123-45-1127 belongs to ticket 127.", "expected": "SSN [REDACTED_SSN] belongs to ticket 127."}
+{"id": "redaction-0128", "text": "Server 192.168.1.129 logged ticket 128.", "expected": "Server [REDACTED_IP] logged ticket 128."}
+{"id": "redaction-0129", "text": "Clean ticket 129 has no PII.", "expected": "Clean ticket 129 has no PII."}
+{"id": "redaction-0130", "text": "Email user130@example.com for ticket 130.", "expected": "Email [REDACTED_EMAIL] for ticket 130."}
+{"id": "redaction-0131", "text": "Call 555-123-1131 about ticket 131.", "expected": "Call [REDACTED_PHONE] about ticket 131."}
+{"id": "redaction-0132", "text": "SSN 123-45-1132 belongs to ticket 132.", "expected": "SSN [REDACTED_SSN] belongs to ticket 132."}
+{"id": "redaction-0133", "text": "Server 192.168.1.134 logged ticket 133.", "expected": "Server [REDACTED_IP] logged ticket 133."}
+{"id": "redaction-0134", "text": "Clean ticket 134 has no PII.", "expected": "Clean ticket 134 has no PII."}
+{"id": "redaction-0135", "text": "Email user135@example.com for ticket 135.", "expected": "Email [REDACTED_EMAIL] for ticket 135."}
+{"id": "redaction-0136", "text": "Call 555-123-1136 about ticket 136.", "expected": "Call [REDACTED_PHONE] about ticket 136."}
+{"id": "redaction-0137", "text": "SSN 123-45-1137 belongs to ticket 137.", "expected": "SSN [REDACTED_SSN] belongs to ticket 137."}
+{"id": "redaction-0138", "text": "Server 192.168.1.139 logged ticket 138.", "expected": "Server [REDACTED_IP] logged ticket 138."}
+{"id": "redaction-0139", "text": "Clean ticket 139 has no PII.", "expected": "Clean ticket 139 has no PII."}
+{"id": "redaction-0140", "text": "Email user140@example.com for ticket 140.", "expected": "Email [REDACTED_EMAIL] for ticket 140."}
+{"id": "redaction-0141", "text": "Call 555-123-1141 about ticket 141.", "expected": "Call [REDACTED_PHONE] about ticket 141."}
+{"id": "redaction-0142", "text": "SSN 123-45-1142 belongs to ticket 142.", "expected": "SSN [REDACTED_SSN] belongs to ticket 142."}
+{"id": "redaction-0143", "text": "Server 192.168.1.144 logged ticket 143.", "expected": "Server [REDACTED_IP] logged ticket 143."}
+{"id": "redaction-0144", "text": "Clean ticket 144 has no PII.", "expected": "Clean ticket 144 has no PII."}
+{"id": "redaction-0145", "text": "Email user145@example.com for ticket 145.", "expected": "Email [REDACTED_EMAIL] for ticket 145."}
+{"id": "redaction-0146", "text": "Call 555-123-1146 about ticket 146.", "expected": "Call [REDACTED_PHONE] about ticket 146."}
+{"id": "redaction-0147", "text": "SSN 123-45-1147 belongs to ticket 147.", "expected": "SSN [REDACTED_SSN] belongs to ticket 147."}
+{"id": "redaction-0148", "text": "Server 192.168.1.149 logged ticket 148.", "expected": "Server [REDACTED_IP] logged ticket 148."}
+{"id": "redaction-0149", "text": "Clean ticket 149 has no PII.", "expected": "Clean ticket 149 has no PII."}
+{"id": "redaction-0150", "text": "Email user150@example.com for ticket 150.", "expected": "Email [REDACTED_EMAIL] for ticket 150."}
+{"id": "redaction-0151", "text": "Call 555-123-1151 about ticket 151.", "expected": "Call [REDACTED_PHONE] about ticket 151."}
+{"id": "redaction-0152", "text": "SSN 123-45-1152 belongs to ticket 152.", "expected": "SSN [REDACTED_SSN] belongs to ticket 152."}
+{"id": "redaction-0153", "text": "Server 192.168.1.154 logged ticket 153.", "expected": "Server [REDACTED_IP] logged ticket 153."}
+{"id": "redaction-0154", "text": "Clean ticket 154 has no PII.", "expected": "Clean ticket 154 has no PII."}
+{"id": "redaction-0155", "text": "Email user155@example.com for ticket 155.", "expected": "Email [REDACTED_EMAIL] for ticket 155."}
+{"id": "redaction-0156", "text": "Call 555-123-1156 about ticket 156.", "expected": "Call [REDACTED_PHONE] about ticket 156."}
+{"id": "redaction-0157", "text": "SSN 123-45-1157 belongs to ticket 157.", "expected": "SSN [REDACTED_SSN] belongs to ticket 157."}
+{"id": "redaction-0158", "text": "Server 192.168.1.159 logged ticket 158.", "expected": "Server [REDACTED_IP] logged ticket 158."}
+{"id": "redaction-0159", "text": "Clean ticket 159 has no PII.", "expected": "Clean ticket 159 has no PII."}
+{"id": "redaction-0160", "text": "Email user160@example.com for ticket 160.", "expected": "Email [REDACTED_EMAIL] for ticket 160."}
+{"id": "redaction-0161", "text": "Call 555-123-1161 about ticket 161.", "expected": "Call [REDACTED_PHONE] about ticket 161."}
+{"id": "redaction-0162", "text": "SSN 123-45-1162 belongs to ticket 162.", "expected": "SSN [REDACTED_SSN] belongs to ticket 162."}
+{"id": "redaction-0163", "text": "Server 192.168.1.164 logged ticket 163.", "expected": "Server [REDACTED_IP] logged ticket 163."}
+{"id": "redaction-0164", "text": "Clean ticket 164 has no PII.", "expected": "Clean ticket 164 has no PII."}
+{"id": "redaction-0165", "text": "Email user165@example.com for ticket 165.", "expected": "Email [REDACTED_EMAIL] for ticket 165."}
+{"id": "redaction-0166", "text": "Call 555-123-1166 about ticket 166.", "expected": "Call [REDACTED_PHONE] about ticket 166."}
+{"id": "redaction-0167", "text": "SSN 123-45-1167 belongs to ticket 167.", "expected": "SSN [REDACTED_SSN] belongs to ticket 167."}
+{"id": "redaction-0168", "text": "Server 192.168.1.169 logged ticket 168.", "expected": "Server [REDACTED_IP] logged ticket 168."}
+{"id": "redaction-0169", "text": "Clean ticket 169 has no PII.", "expected": "Clean ticket 169 has no PII."}
+{"id": "redaction-0170", "text": "Email user170@example.com for ticket 170.", "expected": "Email [REDACTED_EMAIL] for ticket 170."}
+{"id": "redaction-0171", "text": "Call 555-123-1171 about ticket 171.", "expected": "Call [REDACTED_PHONE] about ticket 171."}
+{"id": "redaction-0172", "text": "SSN 123-45-1172 belongs to ticket 172.", "expected": "SSN [REDACTED_SSN] belongs to ticket 172."}
+{"id": "redaction-0173", "text": "Server 192.168.1.174 logged ticket 173.", "expected": "Server [REDACTED_IP] logged ticket 173."}
+{"id": "redaction-0174", "text": "Clean ticket 174 has no PII.", "expected": "Clean ticket 174 has no PII."}
+{"id": "redaction-0175", "text": "Email user175@example.com for ticket 175.", "expected": "Email [REDACTED_EMAIL] for ticket 175."}
+{"id": "redaction-0176", "text": "Call 555-123-1176 about ticket 176.", "expected": "Call [REDACTED_PHONE] about ticket 176."}
+{"id": "redaction-0177", "text": "SSN 123-45-1177 belongs to ticket 177.", "expected": "SSN [REDACTED_SSN] belongs to ticket 177."}
+{"id": "redaction-0178", "text": "Server 192.168.1.179 logged ticket 178.", "expected": "Server [REDACTED_IP] logged ticket 178."}
+{"id": "redaction-0179", "text": "Clean ticket 179 has no PII.", "expected": "Clean ticket 179 has no PII."}
+{"id": "redaction-0180", "text": "Email user180@example.com for ticket 180.", "expected": "Email [REDACTED_EMAIL] for ticket 180."}
+{"id": "redaction-0181", "text": "Call 555-123-1181 about ticket 181.", "expected": "Call [REDACTED_PHONE] about ticket 181."}
+{"id": "redaction-0182", "text": "SSN 123-45-1182 belongs to ticket 182.", "expected": "SSN [REDACTED_SSN] belongs to ticket 182."}
+{"id": "redaction-0183", "text": "Server 192.168.1.184 logged ticket 183.", "expected": "Server [REDACTED_IP] logged ticket 183."}
+{"id": "redaction-0184", "text": "Clean ticket 184 has no PII.", "expected": "Clean ticket 184 has no PII."}
+{"id": "redaction-0185", "text": "Email user185@example.com for ticket 185.", "expected": "Email [REDACTED_EMAIL] for ticket 185."}
+{"id": "redaction-0186", "text": "Call 555-123-1186 about ticket 186.", "expected": "Call [REDACTED_PHONE] about ticket 186."}
+{"id": "redaction-0187", "text": "SSN 123-45-1187 belongs to ticket 187.", "expected": "SSN [REDACTED_SSN] belongs to ticket 187."}
+{"id": "redaction-0188", "text": "Server 192.168.1.189 logged ticket 188.", "expected": "Server [REDACTED_IP] logged ticket 188."}
+{"id": "redaction-0189", "text": "Clean ticket 189 has no PII.", "expected": "Clean ticket 189 has no PII."}
+{"id": "redaction-0190", "text": "Email user190@example.com for ticket 190.", "expected": "Email [REDACTED_EMAIL] for ticket 190."}
+{"id": "redaction-0191", "text": "Call 555-123-1191 about ticket 191.", "expected": "Call [REDACTED_PHONE] about ticket 191."}
+{"id": "redaction-0192", "text": "SSN 123-45-1192 belongs to ticket 192.", "expected": "SSN [REDACTED_SSN] belongs to ticket 192."}
+{"id": "redaction-0193", "text": "Server 192.168.1.194 logged ticket 193.", "expected": "Server [REDACTED_IP] logged ticket 193."}
+{"id": "redaction-0194", "text": "Clean ticket 194 has no PII.", "expected": "Clean ticket 194 has no PII."}
+{"id": "redaction-0195", "text": "Email user195@example.com for ticket 195.", "expected": "Email [REDACTED_EMAIL] for ticket 195."}
+{"id": "redaction-0196", "text": "Call 555-123-1196 about ticket 196.", "expected": "Call [REDACTED_PHONE] about ticket 196."}
+{"id": "redaction-0197", "text": "SSN 123-45-1197 belongs to ticket 197.", "expected": "SSN [REDACTED_SSN] belongs to ticket 197."}
+{"id": "redaction-0198", "text": "Server 192.168.1.199 logged ticket 198.", "expected": "Server [REDACTED_IP] logged ticket 198."}
+{"id": "redaction-0199", "text": "Clean ticket 199 has no PII.", "expected": "Clean ticket 199 has no PII."}
