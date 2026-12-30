@@ -208,6 +208,28 @@ def test_backfill_checkpoint_and_completion(db, tenant):
         assert state["backfill_completed_at"] is not None
 
 
+def test_backfill_completion_seeds_incremental_cursor(db, tenant):
+    with tenant_tx(db, tenant) as conn:
+        installation = create_installation(conn, tenant)
+        repo = ConnectorSyncRepo(conn, tenant)
+        run = repo.start_run(installation["id"], "tickets", "backfill")
+        repo.checkpoint_page(
+            run["id"],
+            {"mode": "backfill", "started_at": 1700000000},
+            False,
+            1,
+            1,
+            0,
+            0,
+        )
+        state = repo.get_state(installation["id"], "tickets")
+        assert state["backfill_cursor"] is None
+        assert state["incremental_cursor"] == {
+            "mode": "incremental",
+            "start_time": 1700000000,
+        }
+
+
 def test_failed_sync_can_resume_from_saved_cursor(db, tenant):
     with tenant_tx(db, tenant) as conn:
         installation = create_installation(conn, tenant)

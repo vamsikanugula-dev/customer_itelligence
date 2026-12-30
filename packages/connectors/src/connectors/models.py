@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-ObjectType = Literal["companies", "contacts", "deals"]
+ObjectType = Literal["companies", "contacts", "deals", "tickets"]
 SyncType = Literal["backfill", "incremental", "webhook", "csv_import"]
 SyncStatus = Literal["idle", "running", "backoff", "failed"]
 

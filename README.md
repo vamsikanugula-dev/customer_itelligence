@@ -1,6 +1,6 @@
 # Customer Intelligence
 
-Monorepo for Customer Intelligence (Tasks 0-6, ARCHITECTURE v2).
+Monorepo for Customer Intelligence (Tasks 0-7, ARCHITECTURE v2).
 
 ## Layout
 
@@ -31,5 +31,6 @@ Monorepo for Customer Intelligence (Tasks 0-6, ARCHITECTURE v2).
 - `make test` - Python and API tests.
 - `make lint`, `make typecheck` - static checks.
 - `make contracts` - verify generated contract types are current.
-- `make eval`, `make eval-identity` - eval suites and gates (fail closed).
+- `make eval`, `make eval-identity`, `make eval-tickets` - eval suites and
+  gates (fail closed).
 - `make deletion-check` - deletion, crypto-shred and retention tests.

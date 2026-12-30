@@ -300,3 +300,39 @@ class ProcessedResultActivities:
             "rawItemId": str(raw_item_id),
             "status": "processed",
         }
+
+
+class UnderstandingActivities:
+    """Idempotent Task 7 activity that runs the ticket understanding pipeline."""
+
+    def __init__(
+        self,
+        db: Database,
+        *,
+        store: Any | None = None,
+        pipeline_factory: Any | None = None,
+    ) -> None:
+        self.db = db
+        self.store = store
+        self.pipeline_factory = pipeline_factory
+
+    @activity.defn(name="understandSupportTicket")
+    def understand_support_ticket(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from memory.understanding import UnderstandingPipeline
+
+        tenant_id = UUID(str(payload["tenantId"]))
+        raw_item_id = UUID(str(payload["rawItemId"]))
+
+        if self.pipeline_factory is not None:
+            pipeline = self.pipeline_factory(self.db, self.store)
+        else:
+            store = self.store if self.store is not None else S3RawStore()
+            pipeline = UnderstandingPipeline(self.db, store)
+        result = pipeline.process_raw_item(tenant_id, raw_item_id)
+        output = result.to_dict()
+        activity.logger.info(
+            "Understood raw item %s: %s claims persisted",
+            raw_item_id,
+            len(output["persisted_claim_ids"]),
+        )
+        return output

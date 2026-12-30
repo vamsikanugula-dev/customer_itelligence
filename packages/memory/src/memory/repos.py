@@ -1562,6 +1562,20 @@ class ConnectorSyncRepo(_Repo):
             raise ValueError("A next cursor is required when more pages exist")
 
         cursor_json = Jsonb(next_cursor) if next_cursor is not None else None
+        seed_incremental: dict[str, Any] | None = None
+        if (
+            run["sync_type"] == "backfill"
+            and not has_more
+            and isinstance(next_cursor, dict)
+            and next_cursor.get("started_at") is not None
+        ):
+            seed_incremental = {
+                "mode": "incremental",
+                "start_time": int(next_cursor["started_at"]),
+            }
+        seed_incremental_json = (
+            Jsonb(seed_incremental) if seed_incremental is not None else None
+        )
 
         updated_run = self._required_row(
             self.conn.execute(
@@ -1599,6 +1613,12 @@ class ConnectorSyncRepo(_Repo):
                 SET backfill_cursor = %s,
                     backfill_completed_at =
                         CASE WHEN %s THEN NULL ELSE now() END,
+                    incremental_cursor = CASE
+                        WHEN NOT %s AND incremental_cursor IS NULL
+                             AND %s::jsonb IS NOT NULL
+                        THEN %s::jsonb
+                        ELSE incremental_cursor
+                    END,
                     status = CASE WHEN %s THEN 'running' ELSE 'idle' END,
                     last_synced_at = CASE WHEN %s THEN last_synced_at ELSE now() END,
                     consecutive_failures = CASE
@@ -1612,6 +1632,9 @@ class ConnectorSyncRepo(_Repo):
                 (
                     cursor_json if has_more else None,
                     has_more,
+                    has_more,
+                    seed_incremental_json,
+                    seed_incremental_json,
                     has_more,
                     has_more,
                     has_more,
@@ -2358,6 +2381,506 @@ class IdentityMergeRepo(_Repo):
                     reason.strip(),
                     Jsonb(metadata or {}),
                     performed_by,
+                ),
+            ).fetchone()
+        )
+
+
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+class TicketSegmentRepo(_Repo):
+    """Store append-only versioned ticket text segments."""
+
+    def insert(
+        self,
+        *,
+        raw_item_id: UUID,
+        segment_id: str,
+        thread_key: str | None,
+        message_index: int,
+        channel: str | None,
+        author_role: str | None,
+        occurred_at: datetime | None,
+        text_version: str,
+        cleaning_version: str,
+        redaction_policy_version: str,
+        raw_char_start: int,
+        raw_char_end: int,
+        cleaned_text: str,
+        redacted_text: str,
+        offset_map: list[dict[str, Any]],
+        content_hash: str,
+    ) -> Row | None:
+        inserted = self.conn.execute(
+            """
+            INSERT INTO ticket_segments (
+                tenant_id, raw_item_id, segment_id, thread_key, message_index,
+                channel, author_role, occurred_at, text_version,
+                cleaning_version, redaction_policy_version, raw_char_start,
+                raw_char_end, cleaned_text, redacted_text, offset_map,
+                content_hash
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s
+            )
+            ON CONFLICT (tenant_id, raw_item_id, segment_id) DO NOTHING
+            RETURNING *
+            """,
+            (
+                self.tenant_id,
+                raw_item_id,
+                segment_id,
+                thread_key,
+                message_index,
+                channel,
+                author_role,
+                occurred_at,
+                text_version,
+                cleaning_version,
+                redaction_policy_version,
+                raw_char_start,
+                raw_char_end,
+                cleaned_text,
+                redacted_text,
+                Jsonb(offset_map),
+                content_hash,
+            ),
+        ).fetchone()
+        if inserted is not None:
+            return inserted
+        return self.get_by_segment_id(raw_item_id, segment_id)
+
+    def get_by_segment_id(self, raw_item_id: UUID, segment_id: str) -> Row | None:
+        return self.conn.execute(
+            """
+            SELECT * FROM ticket_segments
+            WHERE tenant_id = %s AND raw_item_id = %s AND segment_id = %s
+            """,
+            (self.tenant_id, raw_item_id, segment_id),
+        ).fetchone()
+
+    def list_for_raw_item(self, raw_item_id: UUID) -> list[Row]:
+        return self.conn.execute(
+            """
+            SELECT * FROM ticket_segments
+            WHERE tenant_id = %s AND raw_item_id = %s
+            ORDER BY message_index, created_at
+            """,
+            (self.tenant_id, raw_item_id),
+        ).fetchall()
+
+
+class UnderstandingSettingsRepo(_Repo):
+    """Read and update per-tenant redaction and pipeline policy."""
+
+    def get_or_create(self) -> Row:
+        self.conn.execute(
+            """
+            INSERT INTO tenant_understanding_settings (tenant_id)
+            VALUES (%s)
+            ON CONFLICT (tenant_id) DO NOTHING
+            """,
+            (self.tenant_id,),
+        )
+        row = self.conn.execute(
+            "SELECT * FROM tenant_understanding_settings WHERE tenant_id = %s",
+            (self.tenant_id,),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Failed to load tenant understanding settings")
+        return row
+
+    def update(
+        self,
+        *,
+        redaction_enabled: bool | None = None,
+        redaction_categories: list[str] | None = None,
+        partial_support_policy: str | None = None,
+        unsupported_policy: str | None = None,
+        relevance_model: str | None = None,
+        extraction_model: str | None = None,
+        support_model: str | None = None,
+        max_prompt_tokens: int | None = None,
+    ) -> Row:
+        row = self.get_or_create()
+        updates = {
+            "redaction_enabled": redaction_enabled,
+            "redaction_categories": redaction_categories,
+            "partial_support_policy": partial_support_policy,
+            "unsupported_policy": unsupported_policy,
+            "relevance_model": relevance_model,
+            "extraction_model": extraction_model,
+            "support_model": support_model,
+            "max_prompt_tokens": max_prompt_tokens,
+        }
+        assignments: list[str] = []
+        values: list[Any] = []
+        for key, value in updates.items():
+            if value is None:
+                continue
+            assignments.append(f"{key} = %s")
+            values.append(Jsonb(value) if key == "redaction_categories" else value)
+        if not assignments:
+            return row
+        assignments.append("updated_at = now()")
+        values.append(self.tenant_id)
+        updated = self.conn.execute(
+            f"UPDATE tenant_understanding_settings SET {', '.join(assignments)} "
+            "WHERE tenant_id = %s RETURNING *",
+            values,
+        ).fetchone()
+        if updated is None:
+            raise RuntimeError("Failed to update tenant understanding settings")
+        return updated
+
+
+class TicketRelevanceRepo(_Repo):
+    """Persist one relevance decision per raw item."""
+
+    def record(
+        self,
+        *,
+        raw_item_id: UUID,
+        decision: str,
+        method: str,
+        score: float,
+        reason: str,
+        model: str | None,
+        source_type: str | None,
+    ) -> Row:
+        if decision not in ("feedback", "noise"):
+            raise ValueError("Invalid relevance decision")
+        if method not in ("rule", "model", "fallback"):
+            raise ValueError("Invalid relevance method")
+        if not 0.0 <= score <= 1.0:
+            raise ValueError("Relevance score must be between 0 and 1")
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO ticket_relevance_results (
+                    tenant_id, raw_item_id, decision, method, score, reason,
+                    model, source_type
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, raw_item_id)
+                DO UPDATE SET
+                    decision = EXCLUDED.decision,
+                    method = EXCLUDED.method,
+                    score = EXCLUDED.score,
+                    reason = EXCLUDED.reason,
+                    model = EXCLUDED.model,
+                    source_type = EXCLUDED.source_type
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    raw_item_id,
+                    decision,
+                    method,
+                    score,
+                    reason,
+                    model,
+                    source_type,
+                ),
+            ).fetchone()
+        )
+
+    def get(self, raw_item_id: UUID) -> Row | None:
+        return self.conn.execute(
+            "SELECT * FROM ticket_relevance_results "
+            "WHERE tenant_id = %s AND raw_item_id = %s",
+            (self.tenant_id, raw_item_id),
+        ).fetchone()
+
+
+class UnderstandingMetricsRepo(_Repo):
+    """Record per-stage tokens, latency, and cost."""
+
+    def record(
+        self,
+        *,
+        task: str,
+        model: str | None,
+        item_count: int = 1,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        latency_ms: float = 0.0,
+        cost_usd: float = 0.0,
+        metadata: dict[str, Any] | None = None,
+    ) -> Row:
+        if task not in ("relevance", "extraction", "support", "relevance_eval"):
+            raise ValueError("Invalid understanding metric task")
+        if item_count < 0 or input_tokens < 0 or output_tokens < 0 or latency_ms < 0:
+            raise ValueError("Metric counts and latency cannot be negative")
+        if cost_usd < 0:
+            raise ValueError("Metric cost cannot be negative")
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO understanding_metric_events (
+                    tenant_id, task, model, item_count, input_tokens,
+                    output_tokens, latency_ms, cost_usd, metadata
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    task,
+                    model,
+                    item_count,
+                    input_tokens,
+                    output_tokens,
+                    latency_ms,
+                    cost_usd,
+                    Jsonb(metadata or {}),
+                ),
+            ).fetchone()
+        )
+
+    def summary(self, task: str | None = None) -> dict[str, Any]:
+        params: list[Any] = [self.tenant_id]
+        task_filter = ""
+        if task is not None:
+            task_filter = "AND task = %s"
+            params.append(task)
+        row = self.conn.execute(
+            f"""
+            SELECT coalesce(sum(item_count), 0) AS items,
+                   coalesce(sum(input_tokens), 0) AS input_tokens,
+                   coalesce(sum(output_tokens), 0) AS output_tokens,
+                   coalesce(sum(cost_usd), 0) AS total_cost_usd,
+                   coalesce(sum(latency_ms), 0) AS total_latency_ms,
+                   percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)
+                       AS p95_latency_ms
+            FROM understanding_metric_events
+            WHERE tenant_id = %s {task_filter}
+            """,
+            params,
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Failed to summarize understanding metrics")
+        items = int(row["items"])
+        total_cost = float(row["total_cost_usd"])
+        total_latency = float(row["total_latency_ms"])
+        return {
+            "task": task,
+            "items": items,
+            "input_tokens": int(row["input_tokens"]),
+            "output_tokens": int(row["output_tokens"]),
+            "total_cost_usd": total_cost,
+            "cost_per_1000_usd": (total_cost / items * 1000) if items else None,
+            "p95_latency_ms": (
+                float(row["p95_latency_ms"])
+                if row["p95_latency_ms"] is not None
+                else None
+            ),
+            "items_per_second": (
+                items / (total_latency / 1000) if total_latency > 0 else None
+            ),
+        }
+
+
+class UnderstandingFailureRepo(_Repo):
+    """Log failure taxonomy events (P-306)."""
+
+    def record(
+        self,
+        *,
+        raw_item_id: UUID | None,
+        claim_id: UUID | None,
+        segment_id: str | None,
+        error_code: str,
+        detector: str,
+        detail: dict[str, Any] | None = None,
+    ) -> Row:
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO understanding_failure_events (
+                    tenant_id, raw_item_id, claim_id, segment_id, error_code,
+                    detector, detail
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    raw_item_id,
+                    claim_id,
+                    segment_id,
+                    error_code,
+                    detector,
+                    Jsonb(detail or {}),
+                ),
+            ).fetchone()
+        )
+
+    def record_once(
+        self,
+        *,
+        raw_item_id: UUID | None,
+        claim_id: UUID | None,
+        segment_id: str | None,
+        error_code: str,
+        detector: str,
+        detail: dict[str, Any] | None = None,
+    ) -> Row | None:
+        lock_key = "|".join(
+            [
+                "failure-event",
+                str(self.tenant_id),
+                str(raw_item_id or ""),
+                str(claim_id or ""),
+                str(segment_id or ""),
+                error_code,
+                detector,
+            ]
+        )
+        self.conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (lock_key,),
+        )
+        existing = self.conn.execute(
+            """
+            SELECT * FROM understanding_failure_events
+            WHERE tenant_id = %s
+              AND coalesce(raw_item_id, %s::uuid)
+                  = coalesce(%s::uuid, %s::uuid)
+              AND coalesce(claim_id, %s::uuid)
+                  = coalesce(%s::uuid, %s::uuid)
+              AND coalesce(segment_id, '') = coalesce(%s, '')
+              AND error_code = %s
+              AND detector = %s
+            LIMIT 1
+            """,
+            (
+                self.tenant_id,
+                _NIL_UUID,
+                raw_item_id,
+                _NIL_UUID,
+                _NIL_UUID,
+                claim_id,
+                _NIL_UUID,
+                segment_id,
+                error_code,
+                detector,
+            ),
+        ).fetchone()
+        if existing is not None:
+            return existing
+        return self.record(
+            raw_item_id=raw_item_id,
+            claim_id=claim_id,
+            segment_id=segment_id,
+            error_code=error_code,
+            detector=detector,
+            detail=detail,
+        )
+
+    def list_for_raw_item(self, raw_item_id: UUID) -> list[Row]:
+        return self.conn.execute(
+            """
+            SELECT * FROM understanding_failure_events
+            WHERE tenant_id = %s AND raw_item_id = %s
+            ORDER BY created_at, id
+            """,
+            (self.tenant_id, raw_item_id),
+        ).fetchall()
+
+
+class TicketContentDedupeRepo(_Repo):
+    """Deduplicate the same ticket content across channels per tenant."""
+
+    def lock_content_hash(self, content_hash: str) -> None:
+        self.conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"ticket-content:{self.tenant_id}:{content_hash}",),
+        )
+
+    def get_by_hash(self, content_hash: str) -> Row | None:
+        return self.conn.execute(
+            "SELECT * FROM ticket_content_dedupe "
+            "WHERE tenant_id = %s AND content_hash = %s",
+            (self.tenant_id, content_hash),
+        ).fetchone()
+
+    def record(
+        self,
+        *,
+        content_hash: str,
+        raw_item_id: UUID,
+        source_type: str,
+        source_id: str,
+    ) -> Row | None:
+        return self.conn.execute(
+            """
+            INSERT INTO ticket_content_dedupe (
+                tenant_id, content_hash, raw_item_id, source_type, source_id
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (tenant_id, content_hash) DO NOTHING
+            RETURNING *
+            """,
+            (self.tenant_id, content_hash, raw_item_id, source_type, source_id),
+        ).fetchone()
+
+
+class ReviewTaskRepo(_Repo):
+    """Create support-review tasks idempotently for flagged claims."""
+
+    def create_once(
+        self,
+        *,
+        kind: str,
+        target_type: str,
+        target_id: UUID,
+        payload: dict[str, Any],
+    ) -> Row:
+        lock_key = "|".join(
+            [
+                "review-task",
+                str(self.tenant_id),
+                kind,
+                target_type,
+                str(target_id),
+            ]
+        )
+        self.conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (lock_key,),
+        )
+        existing = self.conn.execute(
+            """
+            SELECT * FROM review_tasks
+            WHERE tenant_id = %s
+              AND kind = %s
+              AND target_type = %s
+              AND target_id = %s
+              AND status IN ('pending', 'in_review')
+            LIMIT 1
+            """,
+            (self.tenant_id, kind, target_type, target_id),
+        ).fetchone()
+        if existing is not None:
+            return existing
+        return self._required_row(
+            self.conn.execute(
+                """
+                INSERT INTO review_tasks (
+                    tenant_id, kind, target_type, target_id, payload
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    self.tenant_id,
+                    kind,
+                    target_type,
+                    target_id,
+                    Jsonb(payload),
                 ),
             ).fetchone()
         )

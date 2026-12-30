@@ -42,6 +42,12 @@ def _tenant(admin):
 def _cleanup(admin, tid):
     admin.execute("SET app.deletion_mode = 'on'")
     for table in (
+        "understanding_failure_events",
+        "understanding_metric_events",
+        "ticket_relevance_results",
+        "ticket_segments",
+        "ticket_content_dedupe",
+        "tenant_understanding_settings",
         "claims",
         "review_tasks",
         "need_aliases",
@@ -393,13 +399,22 @@ def test_delete_subject_end_to_end_and_redelete(db, admin):
                 NOW,
                 subject_key_id=key_id,
             )
-            ClaimsRepo(c, tid).insert(
+            claim = ClaimsRepo(c, tid).insert(
                 raw_item_id=raw["id"],
                 claim_type="pain",
                 statement="private claim",
                 spans=[{"segment_id": "seg-1", "quote": "q"}],
                 account_id=account["id"],
                 person_id=person["id"],
+            )
+            c.execute(
+                """
+                INSERT INTO understanding_failure_events (
+                    tenant_id, raw_item_id, claim_id, segment_id,
+                    error_code, detector
+                ) VALUES (%s, %s, %s, 'seg-1', 'ERR-01', 'test')
+                """,
+                (tid, raw["id"], claim["id"]),
             )
             c.execute(
                 """

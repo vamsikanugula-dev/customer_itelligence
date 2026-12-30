@@ -36,6 +36,12 @@ TENANT_TABLES = [
     "deletion_manifest",
     "suppression_list",
     "subject_keys",
+    "ticket_segments",
+    "tenant_understanding_settings",
+    "ticket_relevance_results",
+    "understanding_metric_events",
+    "understanding_failure_events",
+    "ticket_content_dedupe",
 ]
 
 

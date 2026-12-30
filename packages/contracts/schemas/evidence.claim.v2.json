@@ -30,7 +30,8 @@
     },
     "statement": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "One plain sentence. Nothing the spans do not say."
     },
     "asserted_by": {
       "type": "string",
@@ -73,16 +74,19 @@
       }
     },
     "abstained": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "True when the text holds no usable claim"
     },
     "impact_value": {
-      "type": ["number", "null"]
+      "type": ["number", "null"],
+      "description": "Only if a number appears inside a span"
     },
     "impact_unit": {
       "type": ["string", "null"]
     },
     "need_ref": {
-      "type": ["string", "null"]
+      "type": ["string", "null"],
+      "description": "Links requested_solution to the pain it serves"
     }
   }
 }

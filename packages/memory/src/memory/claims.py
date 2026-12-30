@@ -86,7 +86,7 @@ class ClaimsRepo(_Repo):
         claim_type: str,
         statement: str,
         spans: list[dict[str, Any]],
-        asserted_by: str = "customer",
+        asserted_by: str = "unknown",
         polarity: str = "affirmed",
         modality: str = "happened",
         abstained: bool = False,
@@ -102,6 +102,10 @@ class ClaimsRepo(_Repo):
         prompt_version: str | None = None,
         normalisation_policy_version: str | None = None,
         supersedes: UUID | None = None,
+        support_status: str = "unchecked",
+        support_score: float | None = None,
+        support_method: str | None = None,
+        provenance: dict[str, Any] | None = None,
     ) -> Row | None:
         if claim_type not in CLAIM_TYPES:
             raise ValueError(f"Unknown claim_type: {claim_type}")
@@ -116,6 +120,10 @@ class ClaimsRepo(_Repo):
             "reported_second_hand",
         ):
             raise ValueError("Invalid modality")
+        if support_status not in ("supported", "partial", "unsupported", "unchecked"):
+            raise ValueError("Invalid support_status")
+        if support_score is not None and not 0.0 <= support_score <= 1.0:
+            raise ValueError("support_score must be between 0 and 1")
         if not statement.strip():
             raise ValueError("statement must not be empty")
         if not spans:
@@ -131,11 +139,12 @@ class ClaimsRepo(_Repo):
                 occurred_at, claim_type, statement, asserted_by, polarity,
                 modality, spans, impact_value, impact_unit, need_ref,
                 abstained, extraction_version, model, prompt_version,
-                normalisation_policy_version, supersedes
+                normalisation_policy_version, supersedes, support_status,
+                support_score, support_method, provenance
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
             )
             ON CONFLICT (
                 raw_item_id, extraction_version, segment_id, span_hash,
@@ -166,8 +175,79 @@ class ClaimsRepo(_Repo):
                 prompt_version,
                 normalisation_policy_version,
                 supersedes,
+                support_status,
+                support_score,
+                support_method,
+                Jsonb(provenance or {}),
             ),
         ).fetchone()
+
+    def get_by_id(self, claim_id: UUID) -> Row | None:
+        return self.conn.execute(
+            "SELECT * FROM claims WHERE tenant_id = %s AND id = %s",
+            (self.tenant_id, claim_id),
+        ).fetchone()
+
+    def get_existing(
+        self,
+        *,
+        raw_item_id: UUID,
+        extraction_version: str,
+        claim_type: str,
+        spans: list[dict[str, Any]],
+    ) -> Row | None:
+        """Return an already-persisted claim for idempotent activity retries."""
+        if not spans:
+            return None
+        segment_id = spans[0].get("segment_id")
+        return self.conn.execute(
+            """
+            SELECT * FROM claims
+            WHERE tenant_id = %s
+              AND raw_item_id = %s
+              AND extraction_version = %s
+              AND claim_type = %s
+              AND segment_id = %s
+              AND spans = %s::jsonb
+            """,
+            (
+                self.tenant_id,
+                raw_item_id,
+                extraction_version,
+                claim_type,
+                segment_id,
+                Jsonb(spans),
+            ),
+        ).fetchone()
+
+    def set_support(
+        self,
+        claim_id: UUID,
+        *,
+        status: str,
+        score: float | None,
+        method: str | None,
+    ) -> Row | None:
+        """Update the verifier-owned support columns for one claim."""
+        if status not in ("supported", "partial", "unsupported", "unchecked"):
+            raise ValueError("Invalid support_status")
+        if score is not None and not 0.0 <= score <= 1.0:
+            raise ValueError("support_score must be between 0 and 1")
+        self.conn.execute("SELECT set_config('app.support_verifier', 'on', true)")
+        try:
+            return self.conn.execute(
+                """
+                UPDATE claims
+                SET support_status = %s,
+                    support_score = %s,
+                    support_method = %s
+                WHERE tenant_id = %s AND id = %s
+                RETURNING *
+                """,
+                (status, score, method, self.tenant_id, claim_id),
+            ).fetchone()
+        finally:
+            self.conn.execute("SELECT set_config('app.support_verifier', '', true)")
 
     def for_account(self, account_id: UUID, limit: int = 100) -> list[Row]:
         return self.conn.execute(
@@ -207,3 +287,31 @@ class ClaimsRepo(_Repo):
             """,
             (self.tenant_id, account_id, limit),
         ).fetchall()
+
+    def support_summary(self) -> dict[str, Any]:
+        """Return stored claim support counts used as the main quality metric."""
+        row = self.conn.execute(
+            """
+            SELECT count(*) AS total,
+                   count(*) FILTER (WHERE support_status = 'supported') AS supported,
+                   count(*) FILTER (WHERE support_status = 'partial') AS partial,
+                   count(*) FILTER (WHERE support_status = 'unsupported')
+                       AS unsupported,
+                   count(*) FILTER (WHERE support_status = 'unchecked') AS unchecked
+            FROM claims
+            WHERE tenant_id = %s
+            """,
+            (self.tenant_id,),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Failed to summarize claim support")
+        total = int(row["total"])
+        supported = int(row["supported"])
+        return {
+            "total": total,
+            "supported": supported,
+            "partial": int(row["partial"]),
+            "unsupported": int(row["unsupported"]),
+            "unchecked": int(row["unchecked"]),
+            "support_rate": (supported / total) if total else None,
+        }

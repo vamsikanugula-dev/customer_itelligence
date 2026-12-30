@@ -18,6 +18,7 @@ from workers.temporal_python.activities import (  # noqa: E402
     ProcessedResultActivities,
     RawItemActivities,
     TenantConcurrencyActivities,
+    UnderstandingActivities,
     resolve_entities,
     understand_raw_item,
 )
@@ -35,6 +36,7 @@ async def main() -> None:
     processed_result_activities = ProcessedResultActivities(db)
     dlq_activities = DeadLetterActivities(db)
     concurrency_activities = TenantConcurrencyActivities(db)
+    understanding_activities = UnderstandingActivities(db)
 
     activity_executor = ThreadPoolExecutor(max_workers=4)
 
@@ -56,6 +58,7 @@ async def main() -> None:
                 concurrency_activities.acquire_tenant_slot,
                 concurrency_activities.renew_tenant_slot,
                 concurrency_activities.release_tenant_slot,
+                understanding_activities.understand_support_ticket,
             ],
             activity_executor=activity_executor,
         )
@@ -66,6 +69,7 @@ async def main() -> None:
         print("Result activity: persistResult registered")
         print("DLQ activity: recordDeadLetter registered")
         print("Concurrency activities: acquire, renew, release registered")
+        print("Understanding activity: understandSupportTicket registered")
 
         await worker.run()
     finally:
